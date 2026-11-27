@@ -115,6 +115,17 @@ if(NOT EXISTS "${CMAKE_BINARY_DIR}/ssarecomp.toml")
 endif()
 
 target_link_libraries(ssarecompiled PRIVATE skylanders_portal_rex skylanders_alchemy)
+
+# NativeXRenderer (experimental): draws the game's D3D calls natively instead of emulating Xenos. Off unless
+# SSA_NATIVE_X_RENDERER_DIR points at a checkout of it; the game side is src/native_x_renderer_ssa.cpp.
+set(SSA_NATIVE_X_RENDERER_DIR "" CACHE PATH "A NativeXRenderer checkout to build in (empty: none)")
+if(SSA_NATIVE_X_RENDERER_DIR)
+    add_subdirectory("${SSA_NATIVE_X_RENDERER_DIR}" "${CMAKE_BINARY_DIR}/native_x_renderer")
+    target_sources(ssarecompiled PRIVATE src/native_x_renderer_ssa.cpp)
+    target_compile_definitions(ssarecompiled PRIVATE SSA_NATIVE_X_RENDERER=1)
+    target_link_libraries(ssarecompiled PRIVATE native_x_renderer)
+    native_x_renderer_copy_runtime(ssarecompiled)
+endif()
 # The exe's icon: the game's logo from the owner's disc (rom/nxeart), made at build time (#37).
 skylanders_game_icon(ssarecompiled "${CMAKE_CURRENT_SOURCE_DIR}/rom")
 

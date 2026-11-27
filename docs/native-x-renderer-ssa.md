@@ -1,0 +1,78 @@
+# NativeXRenderer in Spyro's Adventure (feasibility test)
+
+[NativeXRenderer](https://github.com/Panchovix/NativeXRenderer) draws a ReXGlue game's Direct3D calls natively
+(Vulkan, DiligentCore) instead of emulating the Xbox 360 GPU (EDRAM, resolves, 4x MSAA). Other ports measured
+38–56 % less GPU time than the Xenos path. This document records what the test found for this game. The game side is
+`src/native_x_renderer_ssa.cpp`; it is built only with `-DSSA_NATIVE_X_RENDERER_DIR=<checkout>`.
+
+## SDK
+
+NativeXRenderer needs eight changes to the SDK (changes 26–33 of ElGuslml/rexglue-sdk's `recomp` branch: the draw
+observer, the sync-only command processor, queries, gamma, fractional scale, renderer thread, merged ranges, swap
+count). They are cherry-picked onto the `native-renderer` branch of rexglue-sdk-android. Conflicts: the gamma
+ramp's members next to ours (both kept), `RequestRanges` (we had the same change: ours kept), `VdSwap` (both the swap
+note and our frame-rate throttle kept).
+
+## The D3D library
+
+XDK 2.0.20500 (`D3D9LTCG`: link-time code generation, many setters inlined into the engine). The library sits at
+about `0x8228F000`–`0x822B8000` (`tools/ppc_index.py`, `pm4_consts.py`, `fn_summary.py` of NativeXRenderer).
+
+**Device layout:** Guitar Hero: Metallica's (XDK 7978) up to the end of the register shadow: the draw's flush
+(`sub_8229B170`) uploads `+0` (VS constants to `+1920`), `+8` (PS constants to `+6016`), `+16` (groups `0x2200`
+`+10548`, `0x2180` `+10528`, `0x2000` `+10368`, `0x2100` `+10444`, the program through `sub_822A5E08`), `+24`
+(fetch slots in the low half, `0x2280` `+10596`), `+32` (`0x2380` `+10832`, bool/loop `+10112`, `0x2300` `+10680`).
+The fence/flag block is GH's + 128 (fence `+11036`, write-back `+11024`, flags `+11068`), the current objects GH's
++ 240. The resource objects are GH's.
+
+| Field | Offset | Evidence |
+|---|---|---|
+| Vertex declaration | `+12680` | SetVertexDeclaration `0x822907D8` (`stw r4`), `+16 |= 0x80000` |
+| Index buffer | `+12684` | SetIndices `0x8229A03C`; read by both indexed draws |
+| Render targets RT0–3 | `+12688` | SetRenderTarget `addi r11,r4,3172` (`0x8229A054`) |
+| Depth stencil | `+12704` | SetDepthStencilSurface `0x8229A3F0` |
+| Vertex buffers | `+12708 + 4·s` | SetStreamSource `addi r11,r29,3177` (`0x82299F08`); stride bytes `+12776 + s` |
+| Textures | `+12792 + 4·i` | SetTexture `addi r11,r4,3198` (`0x8229E10C`) |
+| Viewport (floats) | `+12896` | Float setter `0x82297930` |
+| Scissor | `+12924` | SetScissorRect `sub_82299D20` |
+| Pixel / vertex shader | `+12940` / `+12944` | `0x822902D4` / `0x82290698` |
+| Predication mask | `+12956` | SetPredication `0x822AE708` |
+| Tile count, rects | `+12996`, `+13000` | BeginTiling `0x822AE794`, `0x822AE7BC`–`0x822AE7FC` |
+| Inline draw end | `+13716` | BeginVertices `0x8229ACF8`; DrawVerticesUP `0x8229AD48` |
+| Surface size | `+36`, width−1 bits 18–31, height−1 bits 3–17 | ClearF `0x822AE4F4`–`0x822AE508` |
+
+**Entry points:** see the hook file. Differences from the mapped games:
+
+- **BeginTiling** takes `(dev, count, rects, …)`, with no flags argument: the hook shifts the arguments for
+  NativeXRenderer and restores them for the game.
+- **Clear** (`sub_822AE460`) takes `(dev, flags, D3DCOLOR, Z, stencil)` (no rects) and only unpacks the color for
+  ClearF (`sub_822AE4C8`): only ClearF is hooked.
+- Two more draws: `sub_8229B5E8` / `sub_8229BA88` split vertex/index counts over 65535 into several `DRAW_INDX`
+  packets (the engine's DrawPrimitive / DrawIndexedPrimitive through its table at `0x8262B3D0`/`0x8262B430`).
+- The engine reaches most of the library through its own render interface (function tables at
+  `0x8262B3xx`–`0x8262D7xx`), so many entry points have no direct call sites.
+- Buffers are unlocked through the common unlock `sub_822966B8` straight from the engine (LTCG): FlushCpuRange
+  (`sub_822AF8C8`) is hooked instead of typed buffer unlocks.
+- No occlusion queries (no `EVENT_WRITE_ZPD` builder).
+- Present (`sub_822A95C0`) is the only caller of `VdSwap`; Swap is `sub_822A9088`.
+
+## Status
+
+- [x] SDK changes on a branch
+- [x] D3D layer mapped (first pass, from the code; not yet verified at run time)
+- [x] Builds on Windows (three more SDK changes: change 73's dynamic scale, sync_only_lean, and the texture
+      cache's resolve-copy hook from change 19; NativeXRenderer as of Panchovix/NativeXRenderer c043285)
+- [x] Trace: in the hub about 3,200 DrawIndexedVertices, 42 resolves, 226 SetRenderTarget per frame; no
+      BeginTiling (the engine does not tile)
+- [ ] Observer: only the first draw of the verified frame is attributed to it (100 % of that one match); the GPU
+      leaves the frame's command buffer window after it (`left the window` diagnostic). Not solved yet.
+- [x] First frames with `--native_x_renderer=true` (PC, RTX 3080, 1920x1080): no crash through the test route;
+      menus, the save select and the portal's figure screen look right
+- [ ] The hub: the 3D scene comes out dark and mostly missing, the dialogue box striped (render-to-texture
+      or post-processing chain; the shadows also depend on a CPU readback of a resolve, which the native path
+      does not do yet)
+- [ ] Performance A/B against the Xenos path
+- [ ] Android (DiligentCore on the NDK, Turnip)
+
+Test captures: `--native_x_renderer_capture_at=<present numbers>` (added to NativeXRenderer for these tests)
+writes `nxr_capture_<n>.ppm`; the script's `shot` only sees the Xenos presenter.

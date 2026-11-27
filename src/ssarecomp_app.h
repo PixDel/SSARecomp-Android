@@ -46,6 +46,9 @@
 #include "settings_pages.h"
 #include "portal_rex/portal_rex.h"
 #include "xex/xex_verify.h"
+#ifdef SSA_NATIVE_X_RENDERER
+#include "native_x_renderer_ssa.h"
+#endif
 
 // Manual override for the ImGui overlay's size, since there's no reliable way to auto-detect "the
 // default looks too small/big" across platforms: the SDK's own physical-to-logical DPI conversion
@@ -176,6 +179,13 @@ class SsarecompApp : public rex::ReXApp {
   }
 
   void OnPostSetup() override {
+#ifdef SSA_NATIVE_X_RENDERER
+    // NativeXRenderer (experimental, src/native_x_renderer_ssa.cpp): before the guest starts; its hooks are
+    // pass-throughs until a feature is on (--native_x_renderer, _trace, _verify).
+    native_x_renderer::Initialize(ssarecomp::NativeXRendererProfile(),
+                                  runtime() ? runtime()->graphics_system() : nullptr, window(),
+                                  runtime() ? runtime()->cache_root() : std::filesystem::path());
+#endif
     // One figure folder for every game (Documents\Skylanders\Figures), like the real figures next
     // to the portal; the first start copies this game's old per-game folder into it.
     skylanders::InstallPortal(skylanders::SharedFiguresDir(user_data_root()));
