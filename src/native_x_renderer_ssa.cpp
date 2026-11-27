@@ -77,6 +77,16 @@ NATIVE_X_RENDERER_HOOK(82290988, SetShaderGPRAllocation)
 NATIVE_X_RENDERER_HOOK(822A9088, Swap)
 NATIVE_X_RENDERER_HOOK(822A95C0, Present)
 
+// Command buffers: the engine records its meshes (sub_82850F90 begins, sub_828519B0 ends) and runs them every frame
+// (sub_82850F70, sub_8285C540); RunCommandBuffer writes the INDIRECT_BUFFER.
+// Z pass: BeginZPass sets the Z pass flag (+11068 |= 0x40), clears depth and stencil under predication 1 and 2;
+// EndZPass lets the GPU run the recorded draws again for color.
+NATIVE_X_RENDERER_HOOK(822AEF88, BeginZPass)
+NATIVE_X_RENDERER_HOOK(822AF218, EndZPass)
+NATIVE_X_RENDERER_HOOK(822A6BC8, BeginCommandBuffer)
+NATIVE_X_RENDERER_HOOK(822A6FB8, EndCommandBuffer)
+NATIVE_X_RENDERER_HOOK(822A73D8, RunCommandBuffer)
+
 namespace ssarecomp {
 
 const native_x_renderer::Profile& NativeXRendererProfile() {
