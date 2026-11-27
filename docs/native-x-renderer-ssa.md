@@ -74,5 +74,26 @@ The fence/flag block is GH's + 128 (fence `+11036`, write-back `+11024`, flags `
 - [ ] Performance A/B against the Xenos path
 - [ ] Android (DiligentCore on the NDK, Turnip)
 
+## What the hub needed (2026-11-27)
+
+- **Command buffers** (XDK D3DCommandBuffer): the engine records meshes once (Begin `sub_822A6BC8`, End
+  `sub_822A6FB8`) and runs them every frame (Run `sub_822A73D8`, about 145-200 a frame). Added to NativeXRenderer:
+  the recorded draws are kept per buffer and drawn again at each run, with the state Run flushed; the shadow ranges
+  the tracker adds to a recorded draw are dropped (a buffer inherits the device's state when it runs). With this the
+  G-buffer (normals, depth, material) is complete.
+- **4x MSAA over 1x**: the light stencil is marked through a 560x352 4x MSAA depth surface over the 1120x704 1x depth
+  at the same EDRAM base. Added: such a surface draws into the 1x target at twice its scale ("twin").
+- **Color over depth, red only**: the game writes the stencil byte as the red channel of a k_8_8_8_8 target at the
+  depth's base. Added: the carry takes only the channels the draws wrote; red goes into the stencil (eight passes
+  with write masks, no stencil export needed).
+- **Remaining blocker**: the library runs a depth pass of the scene that writes stencil 1 (RB_DEPTHCONTROL 0x8767 /
+  0x8737, reference 1), in type-0 packets the state tracker does not see (traced on the GPU side with
+  `NXR_DEBUG_REG`; about 1,600 writes a frame, between and inside the hooked calls, often right after segment
+  changes). Without it the lights (stencil test "not 0") draw nothing and the hub is dark. With the stencil test off
+  (`NXR_DEBUG_NO_STENCIL=1`) the hub looks right (lights, shadows, HUD, dialogue). A heuristic that marks stencil 1
+  for draws that write depth (`NXR_STENCIL_MARK=1`) lights part of the scene.
+- The robust way out is probably to draw from the command processor's own register file at each GPU draw (the
+  SDK's draw observer already delivers it), instead of rebuilding the state from the calls.
+
 Test captures: `--native_x_renderer_capture_at=<present numbers>` (added to NativeXRenderer for these tests)
 writes `nxr_capture_<n>.ppm`; the script's `shot` only sees the Xenos presenter.
