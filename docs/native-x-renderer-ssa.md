@@ -118,3 +118,36 @@ FPS) this would be slower, on a GPU-bound one (the tablet) at most about 15 % fa
 
 Test captures: `--native_x_renderer_capture_at=<present numbers>` (added to NativeXRenderer for these tests)
 writes `nxr_capture_<n>.ppm`; the script's `shot` only sees the Xenos presenter.
+
+## Measurements and the Android build (2026-11-28)
+
+**The CPU cost was misread.** The renderer's "renderer CPU 13-15 ms per frame" is wall-clock time on the GPU thread,
+including its waits for the game's packets. Sampled, the GPU thread is busy 44 % of the time with NativeXRenderer in
+register mode and 45 % on the Xenos path (PC, hub, 60 FPS): no extra CPU.
+
+**GPU time, same PC, hidden window (the RTX 3080 stays at low clocks), hub:**
+
+| | Xenos path | NativeXRenderer (register mode) |
+|---|---|---|
+| 1120x704 scene, scale 1 | 12.2 ms per frame (busy time of the submissions) | 4.6-5.0 ms at 1920x1080 (scale from the window) |
+| 3x (3360x2112 / 3840x2160) | 18.3 FPS, many frames over 50 ms | 60 FPS (the cap), 7.2 ms |
+| 560x352 scene, scale 1 | | 2.2-3.7 ms |
+
+**Where the Xenos path's time goes** (`--vulkan_pass_profile_frame`, new in the SDK, 1120x704): 12.2 ms per frame,
+5.0 ms in render passes (about half of it ownership transfers between render targets that alias the same EDRAM), 7.2
+ms between them in compute work: 2.8 ms reloading textures and 3-4 ms resolving (EDRAM dump, resolve copy). About 33
+textures a frame are reloaded, nearly all render targets the game resolved in the same frame (G-buffer 1120x704,
+shadow maps 1024x1024, effect buffers). NativeXRenderer has none of that: a resolve is a reference to the host
+render target.
+
+On the Ayn Thor (Adreno 740) the Xenos path takes about 19 ms of GPU time per frame at the native scene size
+(31 FPS: just over a 60 Hz refresh, so every frame waits for the second one).
+
+**Android build:** NativeXRenderer builds with the NDK (`-DSSA_NATIVE_X_RENDERER_DIR` on the Android build too):
+guest memory through mmap, DiligentCore's Vulkan entry point from the SDK's loaded driver (the bundled Turnip through
+libadrenotools; NativeXRenderer's `diligent_patches/0013`), the swap chain on the SDL window's ANativeWindow. Not
+run on a device yet. Known gap: the swap chain is not recreated when Android takes the surface away (app in the
+background).
+
+Test on the Thor: `C:/dev/thor-nxr.sh` (the Xenos path with the pass profile, NativeXRenderer at scale 1, at the
+screen's scale and with the small scene).
