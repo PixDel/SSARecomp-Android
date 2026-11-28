@@ -22,6 +22,9 @@
         android:largeHeap="true"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
 
+        <!-- CPU profiles of the release build with simpleperf (adb shell), no debuggable build needed. -->
+        <profileable android:shell="true" />
+
         <activity
             android:name=".SSAActivity"
             android:exported="true"
