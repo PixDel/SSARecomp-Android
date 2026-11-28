@@ -142,6 +142,11 @@ class SsarecompApp : public rex::ReXApp {
     // target copies a frame in the hub, 46 % of the copied area). Drawn supersampled, both views
     // are one host image (2026-11-28, PC: 54.8 -> 58.3 FPS with the GPU at low clocks).
     if (config.graphics) SetDefaultIfUnset("msaa_supersample", "true");
+#ifdef SSA_NATIVE_X_RENDERER
+    // NativeXRenderer draws this game right only from the command processor's registers (register
+    // mode, docs/native-x-renderer-ssa.md): the default whenever it is turned on.
+    SetDefaultIfUnset("native_x_renderer_cp", "true");
+#endif
     // Some of the game's text (e.g. the autosave warning dialog) is already resolved by the time
     // OnPostSetup runs -- apply this as early as possible, before the XEX even loads.
     ssarecomp::ApplyLanguageSetting();
