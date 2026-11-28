@@ -133,6 +133,13 @@ class SsarecompApp : public rex::ReXApp {
     if (const std::string backend = REXCVAR_GET(gpu_backend); backend != "any" && !config.graphics) {
       config.graphics = rex::system::LoadGpuPlugin(config.gpu_plugin, backend);
     }
+    // A loaded GPU plugin has its settings registered now (Vulkan: Android always, Windows with
+    // --gpu_backend=vulkan; D3D12 does not have this setting).
+    // The light pass marks its stencil through a 4x MSAA view of the 1x depth at the same EDRAM;
+    // with host MSAA every switch between the two copied the whole screen (14 of the 55 render
+    // target copies a frame in the hub, 46 % of the copied area). Drawn supersampled, both views
+    // are one host image (2026-11-28, PC: 54.8 -> 58.3 FPS with the GPU at low clocks).
+    if (config.graphics) SetDefaultIfUnset("msaa_supersample", "true");
     // Some of the game's text (e.g. the autosave warning dialog) is already resolved by the time
     // OnPostSetup runs -- apply this as early as possible, before the XEX even loads.
     ssarecomp::ApplyLanguageSetting();
