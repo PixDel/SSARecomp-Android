@@ -95,5 +95,26 @@ The fence/flag block is GH's + 128 (fence `+11036`, write-back `+11024`, flags `
 - The robust way out is probably to draw from the command processor's own register file at each GPU draw (the
   SDK's draw observer already delivers it), instead of rebuilding the state from the calls.
 
+## Register mode (2026-11-28)
+
+`--native_x_renderer_cp=true`: NativeXRenderer draws on the SDK's GPU thread from the command processor's own
+register file (the SDK's new `NativeRenderer` callbacks while host rendering is off), so predication, the library's
+automatic Z pass, command buffers and the game's own packets are all right without modelling them. The game's
+thread only notes surface sizes (SetRenderTarget, SetDepthStencilSurface), resolve destination textures (Resolve,
+Present) and clears (ClearF, done when the GPU reaches their packets: the library clears through aliased surfaces).
+Result: the hub renders like the Xenos path (lights, shadows, stencil). Cutscenes are partly darker (not looked at).
+
+Measured on the PC (RTX 3080, Ryzen 7 5700X3D), the hub at 1120x704 (scale 1):
+
+| | Xenos path | NativeXRenderer (register mode) |
+|---|---|---|
+| GPU per frame | about 5.8 ms | about 4.9 ms (-15 %) |
+| Frame rate, no limit, no vsync | 60 (the game's cap) | 53.6 |
+| Renderer CPU per frame (GPU thread) | | about 13 ms |
+
+The game uses little MSAA, so little EDRAM emulation goes away; NativeXRenderer's per-draw CPU cost on the GPU thread
+(about 3,700 draws a frame with the Z pass) is higher than the Xenos backend's. On a CPU-bound device (Ayn Thor at 60
+FPS) this would be slower, on a GPU-bound one (the tablet) at most about 15 % faster.
+
 Test captures: `--native_x_renderer_capture_at=<present numbers>` (added to NativeXRenderer for these tests)
 writes `nxr_capture_<n>.ppm`; the script's `shot` only sees the Xenos presenter.
