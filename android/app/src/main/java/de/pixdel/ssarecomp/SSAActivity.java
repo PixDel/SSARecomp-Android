@@ -139,6 +139,43 @@ public class SSAActivity extends SDLActivity {
 
     private static native void nativeBackPressed();
 
+    // The window's surface (rexglue window_sdl.cpp): the presenter lets go of it before Android
+    // destroys it (app in the background, device closed) and attaches to the new one, which SDL
+    // alone did not do: the picture stayed black after coming back.
+    private static native void nativeSurfaceDestroyed();
+    private static native void nativeSurfaceCreated();
+
+    private static final class SSASurface extends org.libsdl.app.SDLSurface {
+        SSASurface(android.content.Context context) {
+            super(context);
+        }
+
+        @Override
+        public void surfaceCreated(android.view.SurfaceHolder holder) {
+            super.surfaceCreated(holder);
+            try {
+                nativeSurfaceCreated();
+            } catch (UnsatisfiedLinkError e) {
+                Log.w(TAG, "nativeSurfaceCreated: " + e);
+            }
+        }
+
+        @Override
+        public void surfaceDestroyed(android.view.SurfaceHolder holder) {
+            try {
+                nativeSurfaceDestroyed();
+            } catch (UnsatisfiedLinkError e) {
+                Log.w(TAG, "nativeSurfaceDestroyed: " + e);
+            }
+            super.surfaceDestroyed(holder);
+        }
+    }
+
+    @Override
+    protected org.libsdl.app.SDLSurface createSDLSurface(android.content.Context context) {
+        return new SSASurface(context);
+    }
+
     /**
      * Android's Back (gesture or button): opens the settings menu, or closes the open one, instead
      * of leaving the game; from the menu, "Spiel beenden" closes it properly.
