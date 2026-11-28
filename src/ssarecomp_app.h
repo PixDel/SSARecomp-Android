@@ -24,6 +24,8 @@
 #include <rex/ui/ui_event.h>
 
 #include "dev/input_script.h"
+
+#include <sstream>
 #include "dev/write_watch.h"
 #include "game/portal_prompt_watch.h"
 #include "game/game_fonts.h"
@@ -214,6 +216,14 @@ class SsarecompApp : public rex::ReXApp {
         [this]() -> rex::system::AchievementManager* {
           return runtime() && runtime()->kernel_state() ? &achievements() : nullptr;
         });
+    // set <setting> <value>: changes a setting at a point of a test route (a GPU profile in the hub:
+    // set vulkan_pass_profile_frame -1).
+    skylanders::dev::RegisterScriptCommand("set", [](const std::string& args) {
+      std::istringstream words(args);
+      std::string name, value;
+      words >> name >> value;
+      if (!rex::cvar::SetFlagByName(name, value)) REXLOG_WARN("Input script: set {} {} failed", name, value);
+    });
     skylanders::dev::InstallInputScript(
         runtime()->input_system(), runtime()->memory(),
         [this]() -> uint64_t {
