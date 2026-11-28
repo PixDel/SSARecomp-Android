@@ -19,7 +19,7 @@ public class SSAActivity extends SDLActivity {
     @Override
     protected void onCreate(android.os.Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        preferSixtyHertz();
+        preferDisplayRate(displayRate());
         // The on-screen controls, drawn by Android over the game's surface (TouchOverlayView).
         if (mLayout != null) {
             mLayout.addView(new TouchOverlayView(this), new android.view.ViewGroup.LayoutParams(
@@ -29,12 +29,38 @@ public class SSAActivity extends SDLActivity {
     }
 
     /**
-     * Asks for the display's 60 Hz mode: the game runs at up to 60 (30 on most tablets) and paces
-     * evenly only on a rate its frames divide (a 30 FPS frame is 4.8 refreshes at 144 Hz), and
-     * frame generation shows its frame and the real one on consecutive refreshes. Many tablets fix
-     * 120 Hz by policy; a window's preferred mode still wins there.
+     * The display rate to ask for: android_display_rate (the same setting the native presenter
+     * reads) from the test arguments or ssarecomp.toml; 60 when it is not set, 0 = the system's.
      */
-    private void preferSixtyHertz() {
+    private int displayRate() {
+        java.util.regex.Pattern arg = java.util.regex.Pattern.compile("--android_display_rate=(\\d+)");
+        String extra = getIntent() != null ? getIntent().getStringExtra("args") : null;
+        if (extra != null) {
+            java.util.regex.Matcher m = arg.matcher(extra);
+            if (m.find()) return Integer.parseInt(m.group(1));
+        }
+        File toml = new File(getExternalFilesDir(null), "ssarecomp.toml");
+        java.util.regex.Pattern line =
+                java.util.regex.Pattern.compile("^\\s*android_display_rate\\s*=\\s*(\\d+)");
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(toml))) {
+            for (String l; (l = r.readLine()) != null; ) {
+                java.util.regex.Matcher m = line.matcher(l);
+                if (m.find()) return Integer.parseInt(m.group(1));
+            }
+        } catch (Throwable ignored) {
+        }
+        return 60;
+    }
+
+    /**
+     * Asks for the display mode of the given rate (60 by default): the game runs at up to 60 (30
+     * on most tablets) and paces evenly only on a rate its frames divide (a 30 FPS frame is 4.8
+     * refreshes at 144 Hz), and frame generation shows its frame and the real one on consecutive
+     * refreshes. 120 Hz shows a frame that missed a 60 Hz refresh 8 ms later instead of 16.
+     * Many tablets fix 120 Hz by policy; a window's preferred mode still wins there.
+     */
+    private void preferDisplayRate(int rate) {
+        if (rate <= 0) return;
         try {
             android.view.Display display = getWindowManager().getDefaultDisplay();
             android.view.Display.Mode current = display.getMode();
@@ -44,7 +70,7 @@ public class SSAActivity extends SDLActivity {
                         || mode.getPhysicalHeight() != current.getPhysicalHeight()) {
                     continue;
                 }
-                if (Math.abs(mode.getRefreshRate() - 60.0f) < 1.0f) {
+                if (Math.abs(mode.getRefreshRate() - rate) < 1.0f) {
                     best = mode;
                 }
             }
@@ -53,9 +79,11 @@ public class SSAActivity extends SDLActivity {
                 params.preferredDisplayModeId = best.getModeId();
                 getWindow().setAttributes(params);
                 Log.i(TAG, "display mode " + best.getModeId() + " (" + best.getRefreshRate() + " Hz) asked");
+            } else {
+                Log.i(TAG, "no " + rate + " Hz display mode");
             }
         } catch (Throwable t) {
-            Log.w(TAG, "no 60 Hz display mode: " + t);
+            Log.w(TAG, "no " + rate + " Hz display mode: " + t);
         }
     }
 
