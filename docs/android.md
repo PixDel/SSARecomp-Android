@@ -38,6 +38,25 @@ Frame generation is very experimental (barely tested; uneven on displays fixed a
 CAS sharpening is free; FSR 1 upscaling to 3000x1920 costs about 3 FPS. Frame generation keeps
 the game at ~30 FPS.
 
+## Rendering work (2026-11-28, measured on the PC)
+
+- **MSAA drawn supersampled** (`msaa_supersample`, on by default for this game). The light pass
+  marks its stencil through a 4x MSAA view of the 1x depth at the same EDRAM, and with host MSAA
+  every switch between the two views copied the whole screen: 55 render target copies a frame in
+  the hub, 14 of them (46 % of the copied area) only between 4x and 1x. The SDK now keeps a
+  multisampled surface as a single-sampled image of the EDRAM's sample grid (a 4x surface twice as
+  wide and tall) and draws it at twice the resolution, so both views are one host image. On the
+  PC at 2560x1440 with the GPU held at low clocks: 54.6 -> 59.8 FPS (the game's cap), copied
+  EDRAM tiles 1.10M -> 0.65M a second, the same picture. The remaining copies reinterpret depth
+  as colour and back (the game reads its depth and stencil as colour), which they have to.
+  No host image is multisampled any more, so Qualcomm's own driver (which reads 4x multisampled
+  depth as 0) may draw the scene now: not tried yet.
+- **CPU:** the SDK's timer queue no longer spins (it held a core: "SDLThread" at 89 % on the
+  device), thread names fit Linux's 15 characters, the command processor polls WAIT_REG_MEM every
+  100 us instead of every millisecond, shared memory requests of valid pages skip the global lock.
+- `--vulkan_submission_stats=true` logs the GPU work every 2 s (draws, render passes, copies);
+  `--vulkan_transfer_log_frame=<n>` lists every render target copy of frame n.
+
 ## Building
 
 Needs: Visual Studio 2022 (for the Windows host tool), LLVM 19, Android NDK r30
@@ -125,8 +144,9 @@ Test runs take extra flags: `adb shell am start -n de.pixdel.ssarecomp/.SSAActiv
   (`--vulkan_driver_debug=flushall`). Not fixed by widening every barrier of ours
   (`vulkan_debug_barriers`), nor by turning off concurrent binning, concurrent resolves, LRZ,
   sysmem/gmem or aliasing. These drivers are 25-30 % faster on the GPU when right.
-- **Qualcomm's driver** reads 4x MSAA depth as 0; reworking the EDRAM depth transfers so they
-  don't sample multisampled depth would make it (and maybe the newer Mesa) usable.
+- **Qualcomm's driver** reads 4x MSAA depth as 0. With `msaa_supersample` (default since
+  2026-11-28) nothing is multisampled on the host any more, which may make it (and maybe the newer
+  Mesa) usable: to be tried.
 - **120 Hz policies.** Some systems pin the display to 120 Hz (Honor's game mode); the app's
   60 Hz request is then ignored and frame generation's frames aren't evenly paced.
 - **Controllers** are untested on a device (the code path is SDL's, like on PC; touch merges
