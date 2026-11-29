@@ -45,11 +45,24 @@ larger one.
 
 **Please help:**
 
-- Anything that doesn't work as it should: open an [issue](../../issues/new/choose) ("Problem").
-  Every report helps, even a short one.
+- Anything that doesn't work as it should: open a "Problem" issue, see
+  [Reporting a problem](#reporting-a-problem). Every report helps, even a short one.
 - **Tell me what your device reaches:** device and chip, the settings you used (3D picture size,
   driver, frame rate limit) and the FPS you get (Menu → Game → Frame rate display shows them). Use the
   "Performance report" issue form. That is how this table grows past one device.
+
+## Reporting a problem
+
+Open **[New issue](../../issues/new/choose)** and pick the form that fits:
+
+- **Problem**: a crash, a freeze, wrong graphics, sound, touch, a controller, the portal, saves.
+- **Performance report**: the frame rate your device reaches with which settings.
+
+The form asks for your device, Android version, graphics driver and app version. A **log** helps
+a lot: it is the newest file in `Android/data/de.pixdel.ssarecomp/files/userdata/logs`. Drag it
+into the issue or paste its end.
+
+Problems of the **Windows version** belong to [tsapZ/SSARecomp](https://github.com/tsapZ/SSARecomp/issues).
 
 ## Getting started
 
