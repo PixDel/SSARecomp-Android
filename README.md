@@ -118,15 +118,14 @@ Scaling's frame generation through [lsfg-vk](https://github.com/PancakeTAS/lsfg-
 (Steam), imported on the setup screen. It is barely tested: on displays fixed at 120 Hz the extra
 frames aren't evenly spaced. Off by default.
 
-## Native renderer (experimental, branch `nxr-perf`)
+## Native renderer (experimental)
 
-The `nxr-perf` branch can draw the game's Direct3D calls natively with
-[NativeXRenderer](https://github.com/Panchovix/NativeXRenderer) instead of emulating the Xbox 360's GPU (Menu →
-Graphics → **Native renderer**). It needs a NativeXRenderer checkout at build time
-(`-DSSA_NATIVE_X_RENDERER_DIR`); our changes to it are kept in a repository of their own. On the Ayn Thor it reaches
-38.7 instead of 26.3 FPS at the original 1120x704 scene with a 60 FPS cap; at small scenes both are about the same.
-What was fixed for this game and the measurements are in
-[docs/native-x-renderer-ssa.md](docs/native-x-renderer-ssa.md). It is not in the release builds yet.
+Menu → Graphics → **Native renderer** draws the game's Direct3D calls natively with
+[NativeXRenderer](https://github.com/Panchovix/NativeXRenderer) instead of emulating the Xbox 360's GPU. On the Ayn
+Thor it reaches 38.7 instead of 26.3 FPS at the original 1120x704 scene with a 60 FPS cap; at small scenes both are
+about the same. It is experimental: some scenes may still look wrong. Building it needs a NativeXRenderer checkout
+(`-DSSA_NATIVE_X_RENDERER_DIR`); without one the app builds without the option. What was fixed for this game and the
+measurements are in [docs/native-x-renderer-ssa.md](docs/native-x-renderer-ssa.md).
 
 ## Not there yet
 

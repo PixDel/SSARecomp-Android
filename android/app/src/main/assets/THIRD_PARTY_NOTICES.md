@@ -40,6 +40,13 @@ in its source files):
 | AMD FidelityFX FSR 1 and CAS shaders | MIT | https://github.com/GPUOpen-Effects |
 | Dear ImGui (Omar Cornut) | MIT | https://github.com/ocornut/imgui |
 | FFmpeg | LGPL 2.1 or later | https://ffmpeg.org |
+| NativeXRenderer (Panchovix / Gustavo Garcia), the optional native renderer | MIT | https://github.com/Panchovix/NativeXRenderer |
+| DiligentCore (Diligent Graphics LLC), used by the native renderer | Apache 2.0 | https://github.com/DiligentGraphics/DiligentCore |
+| SPIRV-Cross (Khronos Group), part of DiligentCore | Apache 2.0 | https://github.com/KhronosGroup/SPIRV-Cross |
+| volk (Arseny Kapoulkine), part of DiligentCore | MIT | https://github.com/zeux/volk |
+| SMAA (Jimenez, Echevarria, Masia, Navarro, Gutierrez), in the native renderer | MIT-style | https://www.iryoku.com/smaa/ |
+| NVIDIA Image Scaling 1.0.3, in the native renderer | MIT | https://github.com/NVIDIAGameWorks/NVIDIAImageScaling |
+| King Kong Recompiled (TekRantGaming), the native renderer's camera vote | MIT | https://github.com/TekRantGaming/king-kong-recompiled |
 
 The full texts of these licenses are in each project's repository. Lossless Scaling (THS) is not
 included; frame generation reads `Lossless.dll` from your own copy.
