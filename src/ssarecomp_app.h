@@ -113,6 +113,10 @@ class SsarecompApp : public rex::ReXApp {
   static skylanders::TitleMusicSource TitleMusic() { return {{"audio/streaming.pck", "205913188"}}; }
 
   void OnPreSetup(rex::RuntimeConfig& config) override {
+#if REX_PLATFORM_ANDROID
+    // Larger menus for a 6" screen (the owner's wish, 2026-11-29): Menu > Graphics > Menu size.
+    SetDefaultIfUnset("menu_scale", "1.15");
+#endif
     // "Fenstergröße: Automatisch" in fullscreen: the screen's size for this start, so an ultrawide
     // screen gets the wider picture by itself (UltrawideActive below reads `resolution`).
     skylanders::ResolutionFromScreenIfAutomatic();

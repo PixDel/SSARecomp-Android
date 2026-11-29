@@ -338,6 +338,14 @@ SettingsPage GraphicsPage() {
        "\n"
        "Wenn das an ist, erscheinen am linken Rand zwei Hinweise, die das Spiel sonst au\xC3\x9F" "erhalb "
        "des Bildes h\xC3\xA4lt, und die Abdunklung im Pausenmen\xC3\xBC l\xC3\xA4sst die Seiten hell."});
+#else
+  // Small screens (a 6" handheld at 1080p): the menus larger (skylanders-portal menu_draw.cpp).
+  page.settings.push_back(
+      {"menu_scale", "Menu size", "Men\xC3\xBCgr\xC3\xB6\xC3\x9F" "e",
+       "How big these menus and their text are (settings, portal and player menu).",
+       "Wie gro\xC3\x9F diese Men\xC3\xBCs und ihre Texte sind (Einstellungen, Portal- und "
+       "Spieler-Men\xC3\xBC).",
+       {{"1", "Normal", "Normal"}, {"1.15", "Large", "Gro\xC3\x9F"}, {"1.3", "Very large", "Sehr gro\xC3\x9F"}}});
 #endif
   return page;
 }

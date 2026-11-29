@@ -92,6 +92,24 @@ ISO, a graphics driver, `Lossless.dll`).
 - **Controllers** work as on PC (the first one is player 1, a second one player 2).
 - **Settings menu**: the touch Menu button, or Back+RB on a controller.
 
+### The settings menu on Android
+
+The menu is the PC version's, made for a handheld or tablet:
+
+- **Graphics**: no presets or internal resolution multiples (1x is what a phone GPU manages).
+  Instead: **Frame rate** (30 or 60), **3D picture size** (the knob for the frame rate, see below),
+  **Native renderer**, **Frame generation**, **Graphics driver**, sharpening, texture filtering,
+  glow, and **Menu size**.
+- **Menu size** (Normal, Large, Very large): how big the menus and their text are. *Large* is the
+  default, for a 6" screen at 1080p.
+- Left out because they don't exist on Android: window size and fullscreen, monitor, VSync, render
+  path, graphics card, graphics interface, HD textures, FXAA, Discord, keyboard and mouse, *All
+  settings*.
+- **Portal**: the virtual portal menu or none (no USB portal on Android yet).
+- **Controls**: the on-screen controls (shown, menu buttons only, or off; opacity and size).
+- **Game**: *Quit the game* closes the app, *Restart the game* starts it again (for the settings
+  marked with a dot). Both ask first, with *No* chosen.
+
 Frame rates measured on the Honor MagicPad 2 (Snapdragon 8s Gen 3, Adreno 735, Turnip T30, frame
 rate limit 30, frame generation off), in the hub and the first chapter:
 
