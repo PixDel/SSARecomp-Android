@@ -146,6 +146,13 @@ class SsarecompApp : public rex::ReXApp {
     // NativeXRenderer draws this game right only from the command processor's registers (register
     // mode, docs/native-x-renderer-ssa.md): the default whenever it is turned on.
     SetDefaultIfUnset("native_x_renderer_cp", "true");
+#if REX_PLATFORM_ANDROID
+    // The game's own resolution on Android, as the Xenos path draws it: NativeXRenderer's default scale is the
+    // largest the screen takes (1.5 on a 1920x1080 display, 2.25 times the pixels), and the native renderer came out
+    // slower than the emulated one at the same settings (Ayn Thor, 1120x704, 60 FPS cap, 2026-11-29). The measured
+    // gain (38.7 against 26.3 FPS there) was at scale 1.
+    SetDefaultIfUnset("native_x_renderer_resolution_scale", "1");
+#endif
 #endif
     // Some of the game's text (e.g. the autosave warning dialog) is already resolved by the time
     // OnPostSetup runs -- apply this as early as possible, before the XEX even loads.
