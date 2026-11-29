@@ -151,3 +151,43 @@ background).
 
 Test on the Thor: `C:/dev/thor-nxr.sh` (the Xenos path with the pass profile, NativeXRenderer at scale 1, at the
 screen's scale and with the small scene).
+
+## On the Ayn Thor: lighting, 1 % lows, flicker (2026-11-29)
+
+**Ambient light (D141, NativeXRenderer `549cbb9`).** The game renders its 32x32 ambient-light cube map face by face:
+each face is resolved to the face's address inside the cube, the calls naming only the cube's base. With face 0
+alone found, faces 1-5 stayed black and everything not facing +X (the ground, the windmill's sails) got no ambient
+light: the picture was about 2.3 times too dark. A resolve to an address inside a named cube (or stack) now goes into
+that face. Windows, hub: mean 130/106/121 against the Xenos path's 130/105/118. Found with RenderDoc
+(`--renderdoc_capture_frame=N`, new in the SDK, captures with the window hidden too).
+
+**1 % lows on Android.** Single frames of 50-115 ms came from the game's main thread (`JQ Worker 0`) sharing the
+middle cores with guest threads that wake thousands of times a second for tiny waits. The SDK now puts the main
+thread alone on the prime core, the GPU thread, V-Sync, Game Master and the other job workers on the middle cores,
+and reports half the frame time as the ADPF target (`android_prime_core_threads`, `android_big_core_threads`,
+`android_performance_hint_target`). Ayn Thor, walk (right, down, left, up, standing), 30 FPS cap, 560x352: 1 % lows
+9-15 -> 24-26 FPS, longest frame 77-115 -> 41-42 ms.
+
+**Flicker (D144, NativeXRenderer `04bf977`).** About one frame in a hundred at 700x440 and 840x528 came out without
+its lighting, dark or overexposed (the short black flicker seen on the Thor; on Windows too). In RenderDoc captures
+of such frames the G-buffer was empty: every draw failed its depth test (equal) because the depth after the prepass
+had been overwritten with 0. The game writes its stencil through the red channel of a k_8_8_8_8 target at the
+depth's EDRAM (D113), and a partial clear of that target between the prepass and the G-buffer pass marked it written
+with no channel drawn, which counted as all four. Such a target now carries nothing. Windows, 700x440 walk, every
+present captured: 4-11 such frames in 1000 before, 0 in 4000 after (700x440 and 840x528).
+
+**Ayn Thor, walk, all scene sizes** (average FPS; 1 % and 0.1 % lows of the worst leg; NativeXRenderer before D144):
+
+| Scene | Cap | Xenos path | NativeXRenderer |
+|---|---|---|---|
+| 560x352 | 30 | 30.0; 21.6; 20.0 | 30.0; 22.0; 20.1 |
+| 700x440 | 30 | 30.0; 8.7; 8.2 | 30.0; 20.0; 18.0 |
+| 840x528 | 30 | 30.0; 26.3; 26.3 | 30.0; 19.3; 19.2 |
+| 1120x704 | 30 | 29.1; 23.7; 23.4 | 30.0; 19.1; 18.8 |
+| 560x352 | 60 | 51.7; 38.1; 35.3 | 56.7; 37.1; 25.0 |
+| 700x440 | 60 | 45.2; 34.2; 33.1 | 52.9; 31.3; 25.4 |
+| 840x528 | 60 | 38.4; 28.3; 27.1 | 37.3; 30.4; 30.0 |
+| 1120x704 | 60 | 26.3; 22.3; 21.8 | 38.7; 25.6; 24.2 |
+
+Windows (RTX 3080, hidden window), NativeXRenderer, walk at 60 FPS: 1 % lows 54-56 at 700x440, the renderer's GPU
+time 2.7-3.7 ms.
