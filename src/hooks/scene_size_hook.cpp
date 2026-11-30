@@ -63,6 +63,12 @@ struct Size {
 
 Size ConfiguredSize() {
   Size size;
+  // The native renderer draws the game's own 1120x704 scene at its own scale (ssarecomp_app.h turns a smaller
+  // scene_size into native_x_renderer_resolution_scale), as in GiantsRecomp-Android.
+  if (rex::cvar::GetFlagByName("native_x_renderer") == "true") {
+    REXLOG_INFO("Scene size: the native renderer is on; the game's 1120x704 scene, scaled by the renderer");
+    return size;
+  }
   const std::string text = REXCVAR_GET(scene_size);
   unsigned w = 0, h = 0;
   if (!text.empty() && std::sscanf(text.c_str(), "%ux%u", &w, &h) == 2 && w >= 320 && h >= 240 &&

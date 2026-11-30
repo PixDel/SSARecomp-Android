@@ -9,6 +9,7 @@
 #endif
 
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <optional>
@@ -151,6 +152,15 @@ class SsarecompApp : public rex::ReXApp {
     // mode, docs/native-x-renderer-ssa.md): the default whenever it is turned on.
     SetDefaultIfUnset("native_x_renderer_cp", "true");
 #if REX_PLATFORM_ANDROID
+    // With the native renderer the game keeps its 1120x704 scene (hooks/scene_size_hook.cpp), and a smaller 3D
+    // picture size from the menu becomes the renderer's own scale (560x352: 0.5), the same pixels (NativeXRenderer
+    // D149, as GiantsRecomp-Android: the native renderer otherwise drew the full 1120x704 whatever was chosen).
+    if (rex::cvar::GetFlagByName("native_x_renderer") == "true") {
+      unsigned w = 0, h = 0;
+      if (std::sscanf(REXCVAR_GET(scene_size).c_str(), "%ux%u", &w, &h) == 2 && w > 0 && w < 1120) {
+        SetDefaultIfUnset("native_x_renderer_resolution_scale", std::to_string(w / 1120.0));
+      }
+    }
     // The game's own resolution on Android, as the Xenos path draws it: NativeXRenderer's default scale is the
     // largest the screen takes (1.5 on a 1920x1080 display, 2.25 times the pixels), and the native renderer came out
     // slower than the emulated one at the same settings (Ayn Thor, 1120x704, 60 FPS cap, 2026-11-29). The measured
