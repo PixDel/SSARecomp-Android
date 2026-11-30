@@ -3,7 +3,6 @@ package de.pixdel.ssarecomp;
 import android.app.Presentation;
 import android.content.Context;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.display.DisplayManager;
@@ -22,12 +21,9 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import java.io.File;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 /**
@@ -45,6 +41,7 @@ final class SecondScreen {
     private static native String nativeSecondScreenFigures();
     private static native String nativeSecondScreenOnPortal();
     private static native void nativeSwapToFigure(int id, int variant);
+    private static native int[] nativeFigurePicture(int id, int variant);
 
     private static final class Figure {
         int id, variant;
@@ -169,6 +166,7 @@ final class SecondScreen {
             if (!running) return;
             try {
                 if (figures.isEmpty()) loadFigures();
+                else loadPictures();
                 Set<String> now = new HashSet<>();
                 for (String key : nativeSecondScreenOnPortal().trim().split(" ")) {
                     if (!key.isEmpty()) now.add(key);
@@ -187,13 +185,9 @@ final class SecondScreen {
 
     private void loadFigures() {
         String text = nativeSecondScreenFigures();
-        String[] lines = text.split("\n");
-        if (lines.length < 2) return;
-        File dir = new File(lines[0]);
-        Map<String, Integer> perGame = new HashMap<>();
         List<Figure> list = new ArrayList<>();
-        for (int i = 1; i < lines.length; ++i) {
-            String[] parts = lines[i].split("\t");
+        for (String line : text.split("\n")) {
+            String[] parts = line.split("\t");
             if (parts.length < 4) continue;
             Figure f = new Figure();
             try {
@@ -205,17 +199,32 @@ final class SecondScreen {
             f.game = parts[2];
             f.name = parts[3];
             f.key = f.id + "-" + f.variant;
-            BitmapFactory.Options o = new BitmapFactory.Options();
-            o.inSampleSize = 2;
-            f.picture = BitmapFactory.decodeFile(new File(dir, f.key + ".png").getPath(), o);
             list.add(f);
-            perGame.merge(f.game, 1, Integer::sum);
         }
         if (list.isEmpty()) return;
         figures.addAll(list);
         if (status != null) status.setText(activity.getString(R.string.second_screen_title));
         if (adapter != null) adapter.notifyDataSetChanged();
-        Log.i(TAG, "second screen: " + list.size() + " Skylanders " + perGame);
+        Log.i(TAG, "second screen: " + list.size() + " Skylanders");
+    }
+
+    // The pictures from the game, a few each second until all are there (the game loads them in the background).
+    private void loadPictures() {
+        int asked = 0;
+        boolean changed = false;
+        for (Figure f : figures) {
+            if (f.picture != null) continue;
+            if (++asked > 6) break;
+            int[] data = nativeFigurePicture(f.id, f.variant);
+            if (data == null || data.length < 2) continue;
+            int w = data[0], h = data[1];
+            if (w <= 0 || h <= 0 || data.length < 2 + w * h) continue;
+            Bitmap full = Bitmap.createBitmap(data, 2, w, w, h, Bitmap.Config.ARGB_8888);
+            int size = dp(84);
+            f.picture = w > size * 2 ? Bitmap.createScaledBitmap(full, size * 2, size * 2 * h / w, true) : full;
+            changed = true;
+        }
+        if (changed && adapter != null) adapter.notifyDataSetChanged();
     }
 
     private final class Adapter extends BaseAdapter {
