@@ -41,6 +41,7 @@
 // sub_82852AA8, which then clears the handle) the end.
 
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -96,7 +97,9 @@ double WindowAspect() {
 namespace ssarecomp {
 
 bool UltrawideActive() {
-  return REXCVAR_GET(ultrawide_fov) && WindowAspect() > kGameAspect * 1.01;
+  // Wider than 16:9 (ultrawide, a phone at 20:9), or taller (a tablet at 16:10: more to see above and below).
+  const double aspect = WindowAspect();
+  return REXCVAR_GET(ultrawide_fov) && aspect > 0 && std::abs(aspect / kGameAspect - 1.0) > 0.01;
 }
 
 void MovieOpened(uint32_t width, uint32_t height) {
@@ -128,10 +131,12 @@ void UltrawideAspectHook(PPCRegister& f13) {
     return;
   }
   const double wide = WindowAspect();
-  if (wide <= f13.f64) return;
+  if (std::abs(wide - f13.f64) < 1e-3) return;
   if (!logged.exchange(true)) REXLOG_INFO("Ultrawide: display aspect {} -> {}", f13.f64, wide);
+  const bool wider = wide > f13.f64;
   f13.f64 = double(float(wide));
-  if (!REXCVAR_GET(ultrawide_hud)) return;
+  // Only wider: on a taller window (16:10) the HUD keeps its width and is stretched a little in height.
+  if (!REXCVAR_GET(ultrawide_hud) || !wider) return;
   // The screen's width and half width, stored just before this (the height too).
   uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
   uint32_t bits = rex::memory::load_and_swap<uint32_t>(base + kScreenHeight);

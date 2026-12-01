@@ -96,6 +96,9 @@ const native_x_renderer::Profile& NativeXRendererProfile() {
     p.xdk_version = "2.0.20500";
     p.output_width = 1280;
     p.output_height = 720;
+    // src/hooks/ultrawide_hook.cpp widens the cameras to the window's aspect (ultrawide_fov): the renderer may fill a
+    // wider output instead of drawing the 16:9 picture between bars (native_x_renderer_fill_screen).
+    p.widens_cameras = true;
     native_x_renderer::DeviceLayout& d = p.device;
     // The draw's flush (DrawIndexedVertices 0x8229B170): VS constants +0, PS constants +8, the register groups and
     // the program +16, fetch slots (low half, slot 0 in bit 31: SetTexture's 1 << 63 >> (sampler + 32)) and the
