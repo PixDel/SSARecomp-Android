@@ -117,6 +117,14 @@ class SsarecompApp : public rex::ReXApp {
 #if REX_PLATFORM_ANDROID
     // Larger menus for a 6" screen (the owner's wish, 2026-11-29): Menu > Graphics > Menu size.
     SetDefaultIfUnset("menu_scale", "1.15");
+    // Frame generation (Lossless Scaling, Menu > Graphics): one computed frame between two real ones, presented a
+    // refresh apart, so it needs the game at half the display's 60 Hz: with it on, the 30 FPS cap. Its motion
+    // estimation at half resolution (Ayn Thor, 2026-12-01: Trap Team 26-29 instead of 24-26 real FPS at 1.0; the
+    // native renderer runs it too, NativeXRenderer D161).
+    SetDefaultIfUnset("frame_generation_flow_scale", "0.5");
+    if (std::atoi(rex::cvar::GetFlagByName("frame_generation").c_str()) >= 2) {
+      rex::cvar::SetFlagByName("frame_rate_limit", "30");
+    }
 #endif
     // "Fenstergröße: Automatisch" in fullscreen: the screen's size for this start, so an ultrawide
     // screen gets the wider picture by itself (UltrawideActive below reads `resolution`).
