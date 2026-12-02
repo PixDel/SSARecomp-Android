@@ -99,6 +99,11 @@ const native_x_renderer::Profile& NativeXRendererProfile() {
     // src/hooks/ultrawide_hook.cpp widens the cameras to the window's aspect (ultrawide_fov): the renderer may fill a
     // wider output instead of drawing the 16:9 picture between bars (native_x_renderer_fill_screen).
     p.widens_cameras = true;
+    // HUD off (D169): the draw that puts the finished scene (1120x704 at 0x18f30000-ish, after the bloom) into the
+    // 1280x720 output; the HUD, dialogs and menus come after it into the same target.
+    static const uint64_t kSceneComposite[] = {0x75E7AC77A1795570ull};
+    p.scene_composite_pixel_shaders = kSceneComposite;
+    p.scene_composite_pixel_shader_count = uint32_t(std::size(kSceneComposite));
     native_x_renderer::DeviceLayout& d = p.device;
     // The draw's flush (DrawIndexedVertices 0x8229B170): VS constants +0, PS constants +8, the register groups and
     // the program +16, fetch slots (low half, slot 0 in bit 31: SetTexture's 1 << 63 >> (sampler + 32)) and the
