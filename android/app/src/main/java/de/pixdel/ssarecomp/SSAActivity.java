@@ -152,6 +152,7 @@ public class SSAActivity extends SDLActivity {
         File bundled = new File(getApplicationInfo().nativeLibraryDir, "libvulkan_turnip.so");
         if (bundled.isFile() && isAdreno() && android.os.Build.VERSION.SDK_INT >= 30) {
             args.add("--vulkan_driver_bundled=" + bundled.getAbsolutePath());
+            useSysmemOnAdreno8xx();
         }
         File custom = SetupActivity.importedDriver(base);
         if (custom != null) args.add("--vulkan_driver_custom=" + custom.getAbsolutePath());
@@ -249,6 +250,61 @@ public class SSAActivity extends SDLActivity {
     }
 
     /** Qualcomm SoC (Adreno GPU), the only GPUs Turnip drives. */
+    /**
+     * Adreno 8xx (Snapdragon 8 Elite and later, e.g. the Galaxy S26's Adreno 840): the bundled
+     * Turnip leaves blocks of the sky black in most frames while the camera moves, with its tiled
+     * (GMEM) rendering; drawing straight to memory (TU_DEBUG=sysmem) is right, at about half the
+     * frame rate. Set as the process environment before the driver loads; vulkan_driver_debug in
+     * the settings file, when set (any value, e.g. "none"), replaces it (rexglue vulkan_instance.cpp).
+     */
+    private static void useSysmemOnAdreno8xx() {
+        String gpu = glRenderer();
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("Adreno[^0-9]*(\\d{3})").matcher(gpu);
+        if (!m.find() || m.group(1).charAt(0) != '8') {
+            Log.i(TAG, "GPU '" + gpu + "': the driver's default rendering");
+            return;
+        }
+        try {
+            android.system.Os.setenv("TU_DEBUG", "sysmem", true);
+            Log.i(TAG, "GPU '" + gpu + "': TU_DEBUG=sysmem (Adreno 8xx)");
+        } catch (Throwable t) {
+            Log.w(TAG, "TU_DEBUG: " + t);
+        }
+    }
+
+    /** The GPU's name from a throwaway OpenGL ES context, e.g. "Adreno (TM) 840"; "" if none. */
+    private static String glRenderer() {
+        android.opengl.EGLDisplay dpy = android.opengl.EGL14.eglGetDisplay(android.opengl.EGL14.EGL_DEFAULT_DISPLAY);
+        android.opengl.EGLContext ctx = android.opengl.EGL14.EGL_NO_CONTEXT;
+        android.opengl.EGLSurface surf = android.opengl.EGL14.EGL_NO_SURFACE;
+        try {
+            int[] ver = new int[2];
+            if (!android.opengl.EGL14.eglInitialize(dpy, ver, 0, ver, 1)) return "";
+            int[] attrs = { android.opengl.EGL14.EGL_RENDERABLE_TYPE, android.opengl.EGL14.EGL_OPENGL_ES2_BIT,
+                    android.opengl.EGL14.EGL_SURFACE_TYPE, android.opengl.EGL14.EGL_PBUFFER_BIT,
+                    android.opengl.EGL14.EGL_NONE };
+            android.opengl.EGLConfig[] cfg = new android.opengl.EGLConfig[1];
+            int[] n = new int[1];
+            if (!android.opengl.EGL14.eglChooseConfig(dpy, attrs, 0, cfg, 0, 1, n, 0) || n[0] < 1) return "";
+            ctx = android.opengl.EGL14.eglCreateContext(dpy, cfg[0], android.opengl.EGL14.EGL_NO_CONTEXT,
+                    new int[] { android.opengl.EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, android.opengl.EGL14.EGL_NONE }, 0);
+            surf = android.opengl.EGL14.eglCreatePbufferSurface(dpy, cfg[0],
+                    new int[] { android.opengl.EGL14.EGL_WIDTH, 1, android.opengl.EGL14.EGL_HEIGHT, 1,
+                            android.opengl.EGL14.EGL_NONE }, 0);
+            if (!android.opengl.EGL14.eglMakeCurrent(dpy, surf, surf, ctx)) return "";
+            String r = android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_RENDERER);
+            return r != null ? r : "";
+        } catch (Throwable t) {
+            Log.w(TAG, "GPU name: " + t);
+            return "";
+        } finally {
+            android.opengl.EGL14.eglMakeCurrent(dpy, android.opengl.EGL14.EGL_NO_SURFACE,
+                    android.opengl.EGL14.EGL_NO_SURFACE, android.opengl.EGL14.EGL_NO_CONTEXT);
+            if (surf != android.opengl.EGL14.EGL_NO_SURFACE) android.opengl.EGL14.eglDestroySurface(dpy, surf);
+            if (ctx != android.opengl.EGL14.EGL_NO_CONTEXT) android.opengl.EGL14.eglDestroyContext(dpy, ctx);
+        }
+    }
+
     private static boolean isAdreno() {
         String soc = android.os.Build.VERSION.SDK_INT >= 31 ? android.os.Build.SOC_MANUFACTURER : "";
         String hw = android.os.Build.HARDWARE + " " + android.os.Build.BOARD;
