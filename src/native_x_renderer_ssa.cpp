@@ -104,6 +104,14 @@ const native_x_renderer::Profile& NativeXRendererProfile() {
     static const uint64_t kSceneComposite[] = {0x75E7AC77A1795570ull};
     p.scene_composite_pixel_shaders = kSceneComposite;
     p.scene_composite_pixel_shader_count = uint32_t(std::size(kSceneComposite));
+    // DLSS / FSR 3.1 (D170): the main 3D view is the 1120x704 scene (the game keeps that size with the native
+    // renderer, hooks/scene_size_hook.cpp). It ends at the scene's first copy for the effects after it (water,
+    // particles, bloom): every resolve goes through sub_82147A88 (returning to 0x82147AEC); the scene's copy is
+    // the one from sub_8292AF10's call (returning to 0x8292AF10 one level up), first after the opaque pass.
+    p.view_width = 1120;
+    p.view_height = 704;
+    p.upscale_resolve_caller = 0x82147AEC;
+    p.upscale_resolve_outer_caller = 0x8292AF10;
     native_x_renderer::DeviceLayout& d = p.device;
     // The draw's flush (DrawIndexedVertices 0x8229B170): VS constants +0, PS constants +8, the register groups and
     // the program +16, fetch slots (low half, slot 0 in bit 31: SetTexture's 1 << 63 >> (sampler + 32)) and the
