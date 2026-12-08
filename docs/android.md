@@ -79,19 +79,21 @@ Needs: Visual Studio 2022 (for the Windows host tool), LLVM 19, Android NDK r30
    `REXGLUE_LSFG_DIR` is optional (frame generation). Its `thirdparty/dxbc` submodule points to a
    repository that no longer exists; the same commit (78ab59a) is on
    `github.com/Username404-59/dxbc` (`git config submodule.thirdparty/dxbc.url ...`).
-3. Package (and install): `tools\android\build.ps1 [-Install]`.
+3. Package: `tools\android\build.ps1 -Version <x.y.z>` writes
+   `dist/SSARecomp-<x.y.z>-android-arm64.zip`, the release asset Core of Light for Android installs.
+   `-Apk [-Install]` builds the old stand-alone APK instead (developers only).
 
 ## Installing (player)
 
-1. Install the APK (`SSARecomp-Android-<version>.apk` from the private repository's releases).
-2. Open it: the setup screen asks for your own Xbox 360 ISO of Spyro's Adventure (USA/Europe).
-   Its files (about 7.4 GB, without the console's `$SystemUpdate`) are copied into the app's
-   folder and `default.xex` is checked against `docs/game/default.xex.sha256`. The ISO can be
-   deleted afterwards. Needs the ISO's size in free storage.
-3. Optional: the same screen takes `Lossless.dll` (from Lossless Scaling on Steam) for frame
-   generation.
-4. "Play". Later starts go straight into the game; a long press on the app icon →
-   "Game files" opens the setup screen again (another ISO, another DLL).
+The game is played through [Core of Light for Android](https://github.com/PixDel/SkylandersCoreOfLight-Android):
+install its APK, choose its install folder, tap Spyro's Adventure and choose your own Xbox 360 disc
+(USA/Europe, ISO or unpacked folder). Core of Light downloads the package from this repository's
+releases, installs it into its own storage and copies the disc's files (about 7.4 GB, without the
+console's `$SystemUpdate`) into the install folder; `default.xex` is checked against
+`docs/game/default.xex.sha256`.
+
+The sections below about the setup screen, `Lossless.dll` and `Android/data/de.pixdel.ssarecomp`
+describe the old stand-alone APK (`-Apk`).
 
 The Turnip driver comes with the APK (`libvulkan_turnip.so`, offered on Qualcomm/Adreno devices with
 Android 11+). Menu -> Graphics -> Graphics driver (`vulkan_driver_choice`) picks it (`bundled`), a driver

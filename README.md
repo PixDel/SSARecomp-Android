@@ -13,8 +13,15 @@
 (Xbox 360, 2011). The recompilation itself and everything that makes the game run natively (the
 portal and portal menu, the settings menu, the fixes) is tsapZ's work and that of the projects it
 builds on (see [Credits](#credits)). This port adds what Android needs: an ARM64 build, a Vulkan
-driver that draws the game right on Adreno GPUs, touch controls, a setup screen that installs the
-game from your ISO, and tuning for the GPUs of Android phones and tablets.
+driver that draws the game right on Adreno GPUs, touch controls, and tuning for the GPUs of Android
+phones and tablets.
+
+> **On Android the game is played through
+> [Core of Light for Android](https://github.com/PixDel/SkylandersCoreOfLight-Android)**, the
+> launcher for Spyro's Adventure, Giants, Swap Force and Trap Team: it downloads this game's package
+> from this repository's [Releases](../../releases), installs it from your own disc and keeps your
+> Skylanders across all four games. There is no stand-alone APK any more (see
+> [Getting started](#getting-started)).
 
 > **Playing on PC?** SSARecomp is one of six Skylanders games tsapZ brought to PC natively.
 > **[Skylanders: Core of Light](https://github.com/tsapZ/SkylandersCoreOfLight)** is the launcher
@@ -59,27 +66,31 @@ Open **[New issue](../../issues/new/choose)** and pick the form that fits:
 - **Performance report**: the frame rate your device reaches with which settings.
 
 The form asks for your device, Android version, graphics driver and app version. A **log** helps
-a lot: it is the newest file in `Android/data/de.pixdel.ssarecomp/files/userdata/logs`. Drag it
-into the issue or paste its end.
+a lot: it is the newest file in `Skylanders/Spyro's Adventure/logs` in Core of Light's install
+folder. Drag it into the issue or paste its end.
 
 Problems of the **Windows version** belong to [tsapZ/SSARecomp](https://github.com/tsapZ/SSARecomp/issues).
 
 ## Getting started
 
-1. Download the APK from the [Releases](../../releases) page and install it.
-2. Open it and choose your own **Xbox 360 ISO** of Spyro's Adventure (the region-free USA/Europe
-   disc, [which one](https://github.com/tsapZ/SSARecomp#which-disc)). Its files (about 7.4 GB) are copied into
-   the app once and the version is checked; then you can delete the ISO.
-3. Tap **Play**.
+1. Install the **Core of Light** APK from
+   [its releases](https://github.com/PixDel/SkylandersCoreOfLight-Android/releases) and choose its
+   install folder (the microSD card usually has the most room).
+2. Tap **Spyro's Adventure** and choose your own **Xbox 360 disc** (ISO or unpacked folder; the
+   region-free USA/Europe disc, [which one](https://github.com/tsapZ/SSARecomp#which-disc)).
+3. Core of Light downloads this game's package (`SSARecomp-<version>-android-arm64.zip` from the
+   [Releases](../../releases): the recompiled game for ARM64, no game data), installs it and copies
+   the disc's files (about 7.4 GB) into the install folder; then you can delete the ISO.
+4. Tap the game to play. Removing it later keeps your Skylanders, and the saves if you like.
 
-Long press on the app icon → **Game files** opens the setup screen again (another
-ISO, a graphics driver, `Lossless.dll`).
+The releases up to 0.3.2 were stand-alone APKs; from 0.4.0 on there is only the package for Core of
+Light. For developers, `tools/android/build.ps1 -Apk` still builds the stand-alone APK.
 
 ## What you need
 
-- An Android device with a **Qualcomm Snapdragon (Adreno GPU)** and Android 11 or newer. Other GPUs
+- An Android device with a **Qualcomm Snapdragon (Adreno GPU)** and Android 10 or newer. Other GPUs
   (Mali, Xclipse, PowerVR) aren't supported yet.
-- About 8 GB of free storage (the ISO's files), plus the ISO itself while installing.
+- About 8 GB of free storage (the disc's files), plus the ISO itself while installing.
 - Tested only on an **Honor MagicPad 2 (Snapdragon 8s Gen 3, Adreno 735)**: a steady 30 FPS with
   the default 3D picture size (560x352).
 
@@ -127,8 +138,8 @@ Other devices: please send yours ([Performance report](../../issues/new/choose))
 Qualcomm's own Vulkan driver draws the 3D scene wrong (one flat colour), so the app brings a
 **Mesa Turnip** driver: **T30 by Mr. Purple** (PurpleVK, Mesa 26.3), the only one that draws
 everything right in our tests. Menu → Graphics → **Graphics driver** picks it (*Bundled*, the
-default), a driver you imported on the setup screen (*Own*, a `.so` or an emulator driver
-`.zip` with `meta.json`), or the system's.
+default) or the system's. (*Own*, a driver imported on the old stand-alone APK's setup screen,
+isn't offered by Core of Light yet.)
 
 What we tried on the Snapdragon 8s Gen 3:
 
@@ -146,8 +157,8 @@ If you try others, please say which device and driver in an issue.
 Menu → Graphics → **Frame generation** puts a computed frame between every two real ones (Lossless
 Scaling's frame generation through [lsfg-vk](https://github.com/PancakeTAS/lsfg-vk)). It needs
 `Lossless.dll` from your own copy of [Lossless Scaling](https://store.steampowered.com/app/993090/)
-(Steam), imported on the setup screen. It is barely tested: on displays fixed at 120 Hz the extra
-frames aren't evenly spaced. Off by default.
+(Steam), imported on the old stand-alone APK's setup screen; Core of Light can't import it yet. It
+is barely tested: on displays fixed at 120 Hz the extra frames aren't evenly spaced. Off by default.
 
 ## Native renderer (experimental)
 
