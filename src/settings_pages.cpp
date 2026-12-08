@@ -685,7 +685,6 @@ SettingsPage ControlsPage() {
                         "mitten im Level.\n"
                         "\n"
                         "Deine Figuren behalten ihren Fortschritt: Es wird jeweils die neueste Datei benutzt."};
-  second_screen.restart = true;
   page.settings.push_back(second_screen);
 #endif
   return page;
