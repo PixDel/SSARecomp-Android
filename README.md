@@ -97,6 +97,8 @@ Light. For developers, `tools/android/build.ps1 -Apk` still builds the stand-alo
 - Tested on the **Ayn Thor** and the **Honor MagicPad 2**. Core of Light starts the game with the best picture
   (the original 1120x704, the native renderer, 30 FPS); on the MagicPad 2 the emulated renderer reached a steady
   30 FPS only at 560x352, so lower the 3D picture size if your device can't keep up.
+  On the Thor it plays well at the best picture, at 30 FPS, and depending on the scene even faster with the
+  limit raised (with the native renderer, 38.7 FPS at the original size with a 60 FPS limit).
 
 ## How it plays
 
