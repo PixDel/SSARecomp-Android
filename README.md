@@ -1,50 +1,53 @@
 <div align="center">
 
-<img src=".github/images/banner.png" alt="Skylanders: Spyro's Adventure, recompiled" width="100%">
+<img src=".github/images/android/banner.png" alt="Skylanders: Spyro's Adventure for Android" width="100%">
+
+<p>
+<a href="https://github.com/PixDel/SkylandersCoreOfLight-Android/releases"><img src=".github/images/android/get-col.png" alt="Get Core of Light for Android" width="320"></a>
+</p>
+
+<p>
+<sub><a href="#getting-started">Getting started</a> · <a href="#how-it-plays">How it plays</a> · <a href="#graphics-drivers">Drivers</a> · <a href="https://github.com/PixDel/SkylandersCoreOfLight-Android">Core of Light for Android</a> · <a href="https://github.com/PixDel/SSARecomp-Android/issues">Report a problem</a></sub>
+</p>
 
 </div>
 
-<br>
+> [!NOTE]
+> **Based on [SSARecomp](https://github.com/tsapZ/SSARecomp) by tsapZ**, the native recompilation of Skylanders:
+> Spyro's Adventure for **Windows and Linux**. Playing on a PC? Get it there, or all six games at once with his
+> [Skylanders: Core of Light](https://github.com/tsapZ/SkylandersCoreOfLight). This repository is an independent
+> Android port of it by PixDel; the recompilation, the portal and the menus are tsapZ's work and that of the
+> projects it builds on ([Credits](#credits)). Problems of the Android version belong here, not in his repository.
 
-# SSARecomp for Android
+# Spyro's Adventure for Android
 
-**An Android port of [SSARecomp](https://github.com/tsapZ/SSARecomp), developed by
-[tsapZ](https://github.com/tsapZ):** the native recompilation of **Skylanders: Spyro's Adventure**
-(Xbox 360, 2011). The recompilation itself and everything that makes the game run natively (the
-portal and portal menu, the settings menu, the fixes) is tsapZ's work and that of the projects it
-builds on (see [Credits](#credits)). This port adds what Android needs: an ARM64 build, a Vulkan
-driver that draws the game right on Adreno GPUs, touch controls, and tuning for the GPUs of Android
-phones and tablets.
+**Skylanders: Spyro's Adventure** (Xbox 360, 2011) on Android, natively: no emulator, the game's code recompiled
+for ARM64. This port adds what Android needs: an ARM64 build, a Vulkan driver that draws the game right on Adreno
+GPUs, touch controls, a settings menu made for handhelds and tablets, and tuning for their GPUs.
 
-> **On Android the game is played through
-> [Core of Light for Android](https://github.com/PixDel/SkylandersCoreOfLight-Android)**, the
-> launcher for Spyro's Adventure, Giants, Swap Force and Trap Team: it downloads this game's package
-> from this repository's [Releases](../../releases), installs it from your own disc and keeps your
-> Skylanders across all four games. There is no stand-alone APK any more (see
-> [Getting started](#getting-started)).
+The game is played **through [Core of Light for Android](https://github.com/PixDel/SkylandersCoreOfLight-Android)**,
+the launcher for Spyro's Adventure, Giants, Swap Force and Trap Team. There is no APK of the game itself any more:
+this repository's [releases](../../releases) hold its package (`SSARecomp-<version>-android-arm64.zip`, the
+recompiled program and its libraries), and Core of Light downloads it by itself and keeps your Skylanders across
+all four games.
 
-> **Playing on PC?** SSARecomp is one of six Skylanders games tsapZ brought to PC natively.
-> **[Skylanders: Core of Light](https://github.com/tsapZ/SkylandersCoreOfLight)** is the launcher
-> for all of them: show it your discs and it sets up and updates every game. Well worth a look.
+Nothing of the game comes with this project. You bring your own disc.
 
-You bring your own copy of the game; nothing of it comes with this project.
-
-> Unofficial fan project. Not affiliated with or endorsed by Activision or Toys for Bob. tsapZ
-> doesn't maintain this port: please report problems of the Android version here, not there.
+> Unofficial fan project. Not affiliated with or endorsed by Activision or Toys for Bob.
 
 ## How far it is: playable, not thoroughly tested
 
 This port was made to **run**, and a lot of the work went into getting a steady frame rate on
-**one device**. It has **not been tested in depth**: not every level, not other devices, not
-every setting. Expect things that don't work yet. All tests and measurements were made on:
+**two devices**. It has **not been tested in depth**: not every level, not other devices, not
+every setting. Expect things that don't work yet. All tests and measurements were made on these:
 
 | | Test device |
 |---|---|
-| Device | **Honor MagicPad 2** (tablet) |
-| Chip | **Qualcomm Snapdragon 8s Gen 3** |
-| GPU | **Adreno 735** |
-| Screen | 3000x1920 (12.3", 16:10) |
-| System | Android 16 (MagicOS) |
+| Device | **Ayn Thor** (handheld); earlier versions on the **Honor MagicPad 2** (tablet) |
+| Chip | Snapdragon 8 Gen 2 (Thor), Snapdragon 8s Gen 3 (MagicPad 2) |
+| GPU | Adreno 740 (Thor), Adreno 735 (MagicPad 2) |
+| Screen | 1920x1080 and a second screen (Thor), 3000x1920 (MagicPad 2) |
+| System | Android 13 (Thor), Android 16 (MagicPad 2) |
 | Graphics driver | Mesa Turnip T30 (bundled) |
 
 Weaker devices will need a smaller 3D picture or won't reach 30 FPS; stronger ones may manage a
@@ -91,8 +94,9 @@ Light. For developers, `tools/android/build.ps1 -Apk` still builds the stand-alo
 - An Android device with a **Qualcomm Snapdragon (Adreno GPU)** and Android 10 or newer. Other GPUs
   (Mali, Xclipse, PowerVR) aren't supported yet.
 - About 8 GB of free storage (the disc's files), plus the ISO itself while installing.
-- Tested only on an **Honor MagicPad 2 (Snapdragon 8s Gen 3, Adreno 735)**: a steady 30 FPS with
-  the default 3D picture size (560x352).
+- Tested on the **Ayn Thor** and the **Honor MagicPad 2**. Core of Light starts the game with the best picture
+  (the original 1120x704, the native renderer, 30 FPS); on the MagicPad 2 the emulated renderer reached a steady
+  30 FPS only at 560x352, so lower the 3D picture size if your device can't keep up.
 
 ## How it plays
 
@@ -126,10 +130,10 @@ rate limit 30, frame generation off), in the hub and the first chapter:
 
 | 3D picture size (Menu → Graphics → 3D picture size) | Honor MagicPad 2 |
 |---|---|
-| Performance, 560x352 (default) | 30 FPS steady |
+| Performance, 560x352 | 30 FPS steady |
 | Balanced, 700x440 | about 28 FPS |
 | Sharp, 840x528 | about 25 FPS |
-| Original, 1120x704 (Xbox 360) | about 20 FPS |
+| Original, 1120x704 (Xbox 360; Core of Light's first setting, with the native renderer) | about 20 FPS |
 
 Other devices: please send yours ([Performance report](../../issues/new/choose)).
 
