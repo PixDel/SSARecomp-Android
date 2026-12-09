@@ -48,7 +48,7 @@ every setting. Expect things that don't work yet. All tests and measurements wer
 | GPU | Adreno 740 (Thor), Adreno 735 (MagicPad 2) |
 | Screen | 1920x1080 and a second screen (Thor), 3000x1920 (MagicPad 2) |
 | System | Android 13 (Thor), Android 16 (MagicPad 2) |
-| Graphics driver | Mesa Turnip T30 (bundled) |
+| Graphics driver | Mesa Turnip T30 (Mr. Purple) |
 
 Weaker devices will need a smaller 3D picture or won't reach 30 FPS; stronger ones may manage a
 larger one.
@@ -141,17 +141,19 @@ Other devices: please send yours ([Performance report](../../issues/new/choose))
 
 ## Graphics drivers
 
-Qualcomm's own Vulkan driver draws the 3D scene wrong (one flat colour), so the app brings a
+Qualcomm's own Vulkan driver draws the 3D scene wrong (one flat colour), so the game draws with a
 **Mesa Turnip** driver: **T30 by Mr. Purple** (PurpleVK, Mesa 26.3), the only one that draws
-everything right in our tests. Menu → Graphics → **Graphics driver** picks it (*Bundled*, the
-default) or the system's. (*Own*, a driver imported on the old stand-alone APK's setup screen,
-isn't offered by Core of Light yet.)
+everything right in our tests. [Core of Light](https://github.com/PixDel/SkylandersCoreOfLight-Android)
+downloads it from Mr. Purple's GitHub by itself, and its **Launcher settings → Graphics driver** takes
+another of his builds or one from a file. Menu → Graphics → **Graphics driver** in the game picks
+*Core of Light's* (the default) or the system's. If the driver doesn't load, the game says so when it
+starts.
 
 What we tried on the Snapdragon 8s Gen 3:
 
 | Driver | Result |
 |---|---|
-| Turnip T30 (Mr. Purple, PurpleVK 26.3) | right, 30 FPS at 560x352: **bundled** |
+| Turnip T30 (Mr. Purple, PurpleVK 26.3) | right, 30 FPS at 560x352: **recommended** |
 | Qualcomm (system) | 3D scene one flat colour (4x MSAA depth reads as 0) |
 | Turnip K11MCH1 v26 R8 | black 3D scene |
 | Turnip Banner v27 | about every third frame wrong (flicker); right only with `flushall`, then slower than T30 |
