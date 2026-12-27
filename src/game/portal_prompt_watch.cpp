@@ -39,11 +39,15 @@
 #include <optional>
 #include <thread>
 
+#include <rex/cvar.h>
 #include <rex/logging.h>
 #include <rex/memory/utils.h>
 #include <rex/system/xmemory.h>
 
 #include "portal_rex/portal_menu.h"
+
+REXCVAR_DECLARE(bool, extra_players);
+bool FourPlayers();  // extra_players_hook.cpp: a fourth figure can play (player 4, the Fourth player setting)
 
 namespace ssarecomp {
 namespace {
@@ -52,6 +56,14 @@ using Clock = std::chrono::steady_clock;
 
 constexpr uint32_t kPromptObject = 0x82C569B0;
 constexpr uint32_t kModeOffset = 56;
+// The user whose Skylander needs a break: sub_827E8D08(object, user), called after the death animation (sub_826E0D40),
+// stores its second argument there and then opens the screen (+52 = 4). 0 and 1 are players 1 and 2; players 3 and 4
+// (extra_players_hook.cpp, 18.) get no such screen, but one put back on while it rests brings it with 3 or 4.
+constexpr uint32_t kScreenUser = 72;
+// Which screen the session has up: 4 is "This Skylander needs to rest" (sub_827E8D08 sets it). Looking for its text only
+// didn't find it (2026-12-23, a real fall in a kit run and the falls in a player's report).
+constexpr uint32_t kScreenOffset = 52;
+constexpr uint32_t kScreenNeedsBreak = 4;
 constexpr uint32_t kModePrompt = 2;
 constexpr uint32_t kHudPortalMessage = 0x82C56AF8 + 3260;
 constexpr uint32_t kMessageTextElement = 376;
@@ -63,7 +75,7 @@ constexpr uint32_t kTextTooManySkylanders = 0xCE3BDD24;
 // "304_PortalError_NeedsRemoval": "Dieser Skylander braucht eine Pause. Bitte entferne den
 // Skylander vom Portal of Power." (global.lxb), the game's text when a Skylander is out of health.
 // The portal menu opens then, to swap it for another (the owner, 2026-10-25: in every game, as in
-// SuperChargers). The text doesn't name the player; the menu is player 1's.
+// SuperChargers). Whose Skylander it is stands in kScreenUser.
 constexpr uint32_t kTextNeedsBreak = 0x8F980361;
 constexpr uint32_t kTextsTooManyToys[] = {0xC23393BE, 0xA66A468E, 0xF568FF72, 0x4F826D46};
 
@@ -120,13 +132,26 @@ Screen CurrentScreen(rex::memory::Memory* memory) {
     g_last_mode = mode;
   }
   Screen screen;
-  if (mode != kModePrompt) return screen;
+  static uint32_t last_text = 0, last_user = 0;  // of the screen that is up
+  if (Load(memory, kPromptObject + kScreenOffset) == kScreenNeedsBreak) {
+    const uint32_t user = Load(memory, kPromptObject + kScreenUser);
+    if (user < 2) screen.asks = user;  // players 3 and 4 swap in their own menus
+    if (last_text != kTextNeedsBreak || user != last_user) {
+      last_text = kTextNeedsBreak;
+      last_user = user;
+      // The run and the menu's mark have it since the fall itself (level_star_hook.cpp).
+      REXLOG_INFO("Portal prompt: user {}'s Skylander needs a break (mode {}, text {:08X})", int32_t(user), mode,
+                  ShownText(memory));
+    }
+    return screen;
+  }
+  if (mode != kModePrompt) {
+    last_text = 0;  // the next one is a new one, also with the same words
+    return screen;
+  }
   const uint32_t text = ShownText(memory);
   if (text == kTextAskPlayer1) screen.asks = 0u;
   if (text == kTextAskPlayer2) screen.asks = 1u;
-  if (text == kTextNeedsBreak) screen.asks = 0u;
-  static uint32_t last_text = 0;
-  if (text != last_text && text == kTextNeedsBreak) skylanders::PlayerSkylanderTired(0);
   last_text = text;
   if (text == kTextTooManySkylanders) screen.check_reason = kCheckReasonTooManySkylanders;
   for (uint32_t toys : kTextsTooManyToys) {
@@ -154,6 +179,11 @@ void Watch(rex::memory::Memory* memory) {
       if (now - *error_since >= kErrorDelay && (!check_shown || now - *check_shown >= kErrorRepeat)) {
         REXLOG_INFO("Portal prompt: the game shows \"too many {} on the portal\"",
                     *error == kCheckReasonTooManySkylanders ? "Skylanders" : "toys");
+        // The players the game can have: with the third player (extra_players_hook.cpp) three Skylanders
+        // aren't too many, and the check stays off the game's screen as with two (skylanders-portal
+        // ShowPortalCheck: that screen is also the one a player joins from). Four with player 4 (the Fourth player
+        // setting, extra_players_four): else the check opened over his join and took his A (kit run ssa_p4_join, 2026-12-09).
+        skylanders::SetPortalCheckPlayers(REXCVAR_GET(extra_players) ? (FourPlayers() ? 4 : 3) : 2);
         skylanders::ShowPortalCheck(*error);
         check_shown = now;
       }

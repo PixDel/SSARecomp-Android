@@ -31,6 +31,15 @@ body:
       description: Where in the game (level, menu), what you did just before, what you saw or heard. A screenshot helps with picture problems.
     validations:
       required: true
+  - type: dropdown
+    id: often
+    attributes:
+      label: Does it happen every time?
+      options:
+        - Every time
+        - Sometimes
+        - It happened once
+        - I haven't tried again
   - type: input
     id: device
     attributes:

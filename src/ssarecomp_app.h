@@ -31,6 +31,8 @@
 #include "game/portal_prompt_watch.h"
 #include "game/game_fonts.h"
 #include "hooks/ultrawide_hook.h"
+#include "hooks/free_camera_hook.h"
+#include "hooks/gather_hook.h"
 #include "hooks/where_hook.h"
 #include "game/game_text.h"
 #include "game/hats.h"
@@ -39,12 +41,16 @@
 #include "dev/gpu_diagnostics.h"
 #include "localization.h"
 #include "portal_rex/achievements_ui.h"
+#include "portal_rex/closing.h"
 #include "portal_rex/discord_presence.h"
+#include "portal_rex/extra_player_hud.h"
 #include "portal_rex/portal_menu.h"
 #include "portal_rex/portal_menu_input.h"
 #include "portal_rex/player_menu.h"
 #include "portal_rex/settings_menu.h"
 #include "portal_rex/settings_schema.h"
+#include "portal_rex/mods.h"
+#include "portal_rex/menu_draw.h"
 #include "portal_rex/title_music.h"
 #include "settings_pages.h"
 #include "portal_rex/portal_rex.h"
@@ -59,9 +65,9 @@
 // this is on top of that -- for e.g. a large 4K monitor running at 100% OS scaling, which the SDK
 // can't distinguish from a small one (both report the same "DPI").
 REXCVAR_DEFINE_STRING(gpu_backend, "any", "GPU",
-                      "Graphics backend: any (D3D12 where available), d3d12 or vulkan (only in "
-                      "builds with Vulkan compiled in)")
-    .allowed({"any", "d3d12", "vulkan"})
+                      "Graphics backend: any (D3D12 where available), d3d12, vulkan (only in "
+                      "builds with Vulkan compiled in) or native (the native Vulkan renderer, experimental)")
+    .allowed({"any", "d3d12", "vulkan", "native"})
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 REXCVAR_DEFINE_STRING(config_file, "", "Paths",
                       "Developer option: read and write this settings file instead of "
@@ -73,6 +79,8 @@ REXCVAR_DEFINE_DOUBLE(ui_scale, 1.0, "UI",
                      "screens where the default looks small.")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DECLARE(std::string, scene_size);  // hooks/scene_size_hook.cpp
+REXCVAR_DECLARE(bool, extra_players);       // hooks/extra_players_hook.cpp
+REXCVAR_DECLARE(bool, extra_players_four);  // hooks/extra_players_hook.cpp
 
 class SsarecompApp : public rex::ReXApp {
  public:
@@ -100,6 +108,13 @@ class SsarecompApp : public rex::ReXApp {
     return skylanders::CreateAchievementToast(imgui_drawer(), immediate_drawer(), runtime());
   }
 
+  // The window's X, Alt+F4 and every other close of it: the SDK ends the program right after this, without OnShutdown.
+  bool OnWindowCloseRequested() override {
+    skylanders::FinishBeforeClosing("the window was closed");
+    return true;
+  }
+
+  // Only when the game ends by itself.
   void OnShutdown() override {
     ssarecomp::StopPortalPromptWatch();
     // The menu's textures belong to the immediate drawer, which goes away right after this.
@@ -107,6 +122,7 @@ class SsarecompApp : public rex::ReXApp {
     skylanders::ShutdownPortalMenu();
     skylanders::ShutdownPlayerMenu();
     skylanders::ShutdownSettingsMenu();
+    skylanders::ShutdownExtraPlayerHud();
   }
 
   // The title screen's music: the Wwise stream the game reads from its streaming package there,
@@ -129,33 +145,44 @@ class SsarecompApp : public rex::ReXApp {
     // "Fenstergröße: Automatisch" in fullscreen: the screen's size for this start, so an ultrawide
     // screen gets the wider picture by itself (UltrawideActive below reads `resolution`).
     skylanders::ResolutionFromScreenIfAutomatic();
+    // Mods (F4 > Mods): their files folders laid over the disc, before the runtime mounts it
+    // (portal_rex/mods.h).
+    skylanders::ApplyMods("ssa");
     // Before the GPU plugin creates its device (testing only, gpu_crash_diagnostics).
     skylanders::dev::EnableGpuCrashDiagnostics();
     // A wider window with ultrawide_fov: the picture fills it (the camera sees more to the sides)
     // instead of the presenter's black bars, unless present_letterbox was set by hand.
     if (ssarecomp::UltrawideActive() && !rex::cvar::HasNonDefaultValue("present_letterbox")) {
-      rex::cvar::SetFlagByName("present_letterbox", "false");
+      rex::cvar::SetFlagAsProgramDefault("present_letterbox", "false");
     }
     // A 3D scene larger than the 360's needs more EDRAM than it has (#30, scene_size_hook.cpp),
     // unless edram_tile_count was set by hand.
     if (!REXCVAR_GET(scene_size).empty() && !rex::cvar::HasNonDefaultValue("edram_tile_count")) {
-      rex::cvar::SetFlagByName("edram_tile_count", "4096");
+      rex::cvar::SetFlagAsProgramDefault("edram_tile_count", "4096");
     }
-    // The Xenos GPU plugin renders the Xbox 360 command stream; without it nothing is drawn.
-    if (config.gpu_plugin.empty()) config.gpu_plugin = "xenos";
-    // A specific graphics backend (the plugin otherwise takes D3D12 when it has it). Vulkan only
-    // exists in builds configured with REXGLUE_USE_VULKAN=ON.
-    if (const std::string backend = REXCVAR_GET(gpu_backend); backend != "any" && !config.graphics) {
-      config.graphics = rex::system::LoadGpuPlugin(config.gpu_plugin, backend);
-    }
+    // The Xenos GPU plugin renders the Xbox 360 command stream; without it nothing is drawn. With
+    // gpu_backend = "native" the SDK's native Vulkan renderer instead (skylanders-portal
+    // settings_schema.h: LoadChosenGpuPlugin).
+    // Loaded here with the backend gpu_backend names ("any": D3D12 when the plugin has it; Vulkan
+    // only exists in builds configured with REXGLUE_USE_VULKAN=ON), not by the SDK right after this
+    // function: the plugin's own settings (draw_resolution_scale_threshold, gpu_native_surfaces,
+    // gpu_native_resolves_unscaled) only exist once it is loaded, and the defaults below set them.
+    // Before that SetFlagByName fails ("Could not set ..." in the log, 2026-11-11); the settings file
+    // and the command line are applied when a setting registers, defaults set in code are not.
+    skylanders::LoadChosenGpuPlugin(config);
+    // Settings files from older setups said render path Fast, which draws wrong textures on Intel graphics older
+    // than Arc: once "auto" instead (settings_schema.h, Core of Light #240). After the plugin: its setting.
+    skylanders::UpdateOldSettings(settings_path_);
     // A loaded GPU plugin has its settings registered now (Vulkan: Android always, Windows with
     // --gpu_backend=vulkan; D3D12 does not have this setting).
     // The light pass marks its stencil through a 4x MSAA view of the 1x depth at the same EDRAM;
     // with host MSAA every switch between the two copied the whole screen (14 of the 55 render
     // target copies a frame in the hub, 46 % of the copied area). Drawn supersampled, both views
     // are one host image (2026-11-28, PC: 54.8 -> 58.3 FPS with the GPU at low clocks).
-    if (config.graphics) SetDefaultIfUnset("msaa_supersample", "true");
+    if (config.graphics && !skylanders::NativeRenderer()) SetDefaultIfUnset("msaa_supersample", "true");
 #ifdef SSA_NATIVE_X_RENDERER
+    // Only one of the two can draw: with New Vulkan (gpu_backend = "native") NativeXRenderer stays out for this start.
+    if (skylanders::NativeRenderer()) rex::cvar::SetFlagFromCommandLine("native_x_renderer", "false");
     // NativeXRenderer draws this game right only from the command processor's registers (register
     // mode, docs/native-x-renderer-ssa.md): the default whenever it is turned on.
     SetDefaultIfUnset("native_x_renderer_cp", "true");
@@ -178,6 +205,7 @@ class SsarecompApp : public rex::ReXApp {
 #endif
     // Some of the game's text (e.g. the autosave warning dialog) is already resolved by the time
     // OnPostSetup runs -- apply this as early as possible, before the XEX even loads.
+    ssarecomp::SetDiscRoot(game_data_root());
     ssarecomp::ApplyLanguageSetting();
     // The portal menu wraps every input driver: it notices its open button on any controller,
     // knows which player that controller is, and hides input from the game while it is open.
@@ -185,6 +213,13 @@ class SsarecompApp : public rex::ReXApp {
     // The Guide button opens the portal menu (the menu hides it from the game). SDL drops Guide
     // presses unless this is on.
     SetDefault("guide_button", "true");
+    // Texture and vertex fetch constants the GPU emulation calls "invalid" are used anyway (the SDK's
+    // default is off: such a texture is left out, such a draw dropped). The installer's settings file
+    // has had it on from the start, so every Windows install and every test run (D3D12 and Vulkan)
+    // already draws this way. A settings file without the line (the Linux download, one the game
+    // wrote itself) ran with it off and logged tens of thousands of warnings in play (Giants' hub:
+    // 43000 in 2.5 min, 2026-12-11). A value in the settings file still wins.
+    SetDefault("gpu_allow_invalid_fetch_constants", "true");
     // 60 FPS unless the settings file says otherwise (the owner's wish, 2026-10-21): the game's rate
     // follows frame_rate_limit, and it keeps its speed at more frames (measured, tsapZ/SSARecomp docs/STATUS.md).
     // "30 as on the console" in the menu is the limit 30, so it stays when chosen.
@@ -196,20 +231,30 @@ class SsarecompApp : public rex::ReXApp {
     // keeps its speed with a faster vblank (it ran at frame_rate_limit 144 and 240 with that vblank
     // at normal speed, tsapZ/SSARecomp docs/STATUS.md).
     SetDefault("guest_vblank_rate", "240");
-    // The final picture sharpened with CAS (the menu's "Quality" preset) unless the settings file
+    // The final picture sharpened (the menu's "Quality" preset) unless the settings file
     // or the command line sets present_effect (the owner asked for the best picture by default,
     // 2026-10-21). resolution_scale, the preset's other half, belongs to the GPU plugin, which
     // isn't loaded yet here; the installer's settings file sets it for the screen.
-    SetDefaultIfUnset("present_effect", "cas");
+    // "fsr" is CAS whenever the picture fits the window and FSR 1's upscaler only when the window is
+    // bigger (a 4K screen at 2x; presenter.cpp), so it is the same picture as "cas" everywhere else.
+    SetDefaultIfUnset("present_effect", "fsr");
     // Dithering the 10-bit picture to the window's 8 bits, against bands in skies and fog (F4 >
     // Grafik, the dithering row): noise too fine to see, nothing to lose.
     SetDefaultIfUnset("present_dither", "true");
+    // Render targets up to 640 pixels wide (the console's half and quarter size bloom, blur and
+    // depth of field passes) stay at the console's size while the rest is scaled up: they are
+    // blurred by design, so the picture looks the same, and they cost a quarter at 2x. In the hub
+    // at 2x, uncapped: 158 -> 171.5 FPS (+8.5 %); story sweeps of every level with and without gave alike
+    // pictures (2026-11-09). The SDK's switch (Xenia Canary's draw_resolution_scale_threshold,
+    // D3D12 only); only when nothing set it.
+    SetDefaultIfUnset("draw_resolution_scale_threshold", "640");
     // Spyro's Adventure knows only its own figures (later games' figures of the same characters
     // carry their own toy ids too).
     SetDefault("portal_menu_games", "Spyro's Adventure");
-    // Sidekicks came with Giants; this game doesn't know their toy ids (500 + their Skylander's),
-    // so the menu leaves them out (#28).
-    SetDefault("portal_menu_hidden_categories", "Sidekicks");
+    // The sidekicks (Gill Runt, Terrabite, Trigger Snappy, Whisper Elf) stay in the menu: this game
+    // takes them as companions that follow the Skylander on the portal, though not on their own
+    // (Core of Light #114, tried 2026-11-20: Gill Runt alone, the game asks on for a Skylander; with
+    // Chop Chop he walks along). #28 had hidden them as unknown here.
     // Player 2 leaves this game's portal screen with the right stick ("RS Spiel verlassen" under
     // the request), not with B as in Giants and Swap Force (#27).
     SetDefault("portal_menu_leave_button", "rs");
@@ -240,10 +285,17 @@ class SsarecompApp : public rex::ReXApp {
                                       skylanders::SharedPicturesDir(user_data_root(), "Spyro's Adventure"));
     // The Discord status, when the player switched it on (F4 > Spiel).
     skylanders::StartDiscordPresence("Spyro's Adventure");
+    // In the crash log, the game's per-frame memory: its two pools of 4 MB, their size, the next free
+    // byte in the one in use, and what the last whole frame took. The game takes from them without a
+    // look at the end, and the job worker's block lies right behind the second (Core of Light #251).
+    skylanders::dev::AddCrashWords("frame memory (pools, size, next free, last frame)",
+                                   {0x82BB4F60, 0x82BB4F64, 0x82BB4F6C, 0x82BB4F68, 0x82BA8258});
     // A real crash logs where in the game it happened (guest call chain and registers).
     skylanders::dev::InstallCrashReport(runtime()->memory());
     // And where the player was: the log's "Where:" lines name the level and player 1's position.
-    ssarecomp::InstallWhere(game_data_root_);
+    ssarecomp::InstallWhere(game_data_root_, user_data_root());
+    // The free camera (free_camera, off by default) reads the right stick (free_camera_hook.cpp).
+    ssarecomp::InstallFreeCamera(runtime()->input_system());
     // The achievements list (F7, F4 > Spiel > Erfolge); the kernel's list exists from launch on.
     skylanders::RegisterAchievementsMenu(
         imgui_drawer(), immediate_drawer(), &app_context(), runtime(),
@@ -317,13 +369,32 @@ class SsarecompApp : public rex::ReXApp {
     // the Chapter 1 cutscene: the composite's picture one pixel up-left of its input before, on it
     // with the centred position. The title screen lines up with scale 1 either way.
     SetDefaultIfUnset("draw_resolution_scaled_pixel_position_centered", "true");
+    // Native surfaces: the SDK leaves a render target's pixels where the game drew them instead of
+    // copying them through its EDRAM model each time another target takes the same EDRAM, except
+    // the copies this game needs (gpu_native_surfaces_keep, in gpu_transfer_report's names). This
+    // one needs two, depth to the 2x MSAA colour target that reads it and back (D0x1->C2x1,
+    // C2x1->D0x1): without them the lighting goes wrong, as in Giants, SuperChargers and Imaginators
+    // without theirs (2026-11-08). Found with gpu_transfer_report and story sweeps of every level
+    // with and without (pictures alike); in the hub at scale 3 it gave 74.0 -> 80.2 FPS (+8 %) on top
+    // of the native resolves. Swap Force and Trap Team still need all their copies (a white sky,
+    // streaks in the hub), so the SDK default stays off. Both only when nothing set them.
+    // Two more since 2026-11-23 (Core of Light #120): the darkness in Crawling Catacombs (Level_023;
+    // the reporter saw it in Cadaverous Crypt too: all dark but a lit circle around the player) needs the copy from a depth
+    // target to the 8-bit colour target (D0x1->C0x1, D1x1->C0x1); without it only a strip at the
+    // right edge went dark on D3D12 (Vulkan has no native surfaces). Found by bisecting the 15
+    // kinds the dark part uses (debug\kit\ssa120_keep.ps1): either one alone fixes it, both kept.
+    // The native Vulkan renderer has neither setting ("Could not set ..." in its log).
+    if (!skylanders::NativeRenderer()) {
+      SetDefaultIfUnset("gpu_native_surfaces", "true");
+      SetDefaultIfUnset("gpu_native_surfaces_keep", "D0x1->C2x1,C2x1->D0x1,D0x1->C0x1,D1x1->C0x1");
+    }
     // Estimate the EDRAM extent of draws without clipping by running their vertex shader on the
     // CPU (Xenia's default; the SDK defaults to off). In Swap Force, without it, the faster RTV
     // render target path let a full-screen float pass wrap around the EDRAM onto the lit scene and
     // every character composited from it turned black (SwapForceRecomp docs/STATUS.md,
     // 2026-10-17). Kept here as the safe default until this game is checked.
     if (!rex::cvar::HasNonDefaultValue("execute_unclipped_draw_vs_on_cpu") &&
-        !rex::cvar::SetFlagByName("execute_unclipped_draw_vs_on_cpu", "true")) {
+        !rex::cvar::SetFlagAsProgramDefault("execute_unclipped_draw_vs_on_cpu", "true")) {
       REXLOG_WARN("Could not enable execute_unclipped_draw_vs_on_cpu");
     }
   }
@@ -334,22 +405,31 @@ class SsarecompApp : public rex::ReXApp {
     // oversampling applies since we don't override it) and make it the default everywhere,
     // including the SDK's own F3/console/F4/F7 overlays.
     const float font_size = 18.0f * float(REXCVAR_GET(ui_scale));
+    // The import's unshifted table is UTF-8 Cyrillic, which the default Latin-only atlas drops.
+    // These ranges cover it, plus the punctuation the Russian text uses (dashes, ellipses, №).
+    // menu_draw.cpp's own kWindowsRanges is internal to that file, so this is the port's set.
+    static ImVector<ImWchar> glyph_ranges;
+    if (glyph_ranges.empty()) {
+      ImFontGlyphRangesBuilder builder;
+      builder.AddRanges(atlas->GetGlyphRangesDefault());  // Basic Latin + Latin-1 Supplement
+      static const ImWchar kCyrillic[] = {0x0400, 0x045F, 0};  // Cyrillic
+      static const ImWchar kPunctuation[] = {0x2010, 0x2027, 0};  // dashes, quotes, ellipsis
+      builder.AddRanges(kCyrillic);
+      builder.AddRanges(kPunctuation);
+      builder.AddChar(0x2116);  // Numero sign
+      builder.AddChar(0xFFFD);  // ImGui's default replacement character, kept
+      builder.BuildRanges(&glyph_ranges);
+    }
+    ImFontConfig config;
+    config.GlyphRanges = glyph_ranges.Data;
     ImFont* font = nullptr;
 #ifdef _WIN32
-    font = atlas->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", font_size);
+    font = atlas->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", font_size, &config);
 #else
-    // No single well-known path across distros; try common ones in order and keep the first that
-    // exists. Falls through to the SDK's built-in ProggyTiny font if none of these are installed.
-    static constexpr const char* kLinuxFontCandidates[] = {
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-        "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-    };
-    for (const char* path : kLinuxFontCandidates) {
-      if (!std::filesystem::exists(path)) continue;
-      font = atlas->AddFontFromFileTTF(path, font_size);
+    ImFontConfig retry = config;
+    retry.Flags |= ImFontFlags_NoLoadError;
+    for (const std::string& path : skylanders::menu_draw::FindDefaultUiFontPaths()) {
+      font = atlas->AddFontFromFileTTF(path.c_str(), font_size, &retry);
       if (font) break;
     }
 #endif
@@ -377,14 +457,31 @@ class SsarecompApp : public rex::ReXApp {
   }
 
   void OnCreateDialogs(rex::ui::ImGuiDrawer* drawer) override {
+    // The game's name in the title bar, the taskbar and Alt+Tab, not the program's and the SDK's version.
+    if (window()) window()->SetTitle(SKYLANDERS_GAME_TITLE);
     skylanders::RegisterPortalMenu(drawer, &app_context(), immediate_drawer());
+    // The Skylander stays on while the portal menu is open and comes off only when another Skylander is picked: lifted
+    // at the menu's start, a magic item swap put it back on and the game played its arrival again (Core of Light
+    // #249). The game pauses behind the menu instead (its own pause menu, Start; B before a swap), as in Giants.
+    skylanders::KeepSkylanderOnWhileMenuOpen(true);
+    skylanders::PauseGameWhileMenuOpen(true);
     // The portal menu's options (shown games, only my figures) go into the settings file.
     skylanders::SetPortalMenuConfigPath(settings_path_);
     // L3 + R3 or F9: which controller plays as which player.
     skylanders::RegisterPlayerMenu(drawer, &app_context());
+    // A third player plays with guest user 3: the menu gets his column (Core of Light #183: a third
+    // controller sat in "Not playing", the slot no one plays, with no way to player 3). A fourth one
+    // plays with guest user 2, that slot: then four player columns and no "Not playing".
+    skylanders::SetPlayerMenuExtraPlayers(
+        !REXCVAR_GET(extra_players) ? 0 : REXCVAR_GET(extra_players_four) ? 2 : 1);
+    // Back + L3: the other players to the one who pressed it (Core of Light #183; with a third player only).
+    ssarecomp::InstallGather();
+    // The swap wheel over the player's Skylander (Core of Light #280; hooks/extra_players_hook.cpp).
+    skylanders::SetPlayerScreenPoint(&ssarecomp::SkylanderOnScreen);
     // The settings menu takes F4 (and Back + RB); the SDK's full list of every setting moves to
-    // F10 and stays reachable from the menu's last page.
-    SetDefault("bind_settings", "F10");
+    // F11 and stays reachable from the menu's last page (F10 until 2026-12-21, but that is Play
+    // together's lobby key while a co-op game is hosted).
+    SetDefault("bind_settings", "F11");
     skylanders::RegisterSettingsMenu(
         drawer, &app_context(), ssarecomp::BuildSettingsPages([] {
           // Through the SDK overlay's own key bind.
@@ -396,6 +493,8 @@ class SsarecompApp : public rex::ReXApp {
     // The controls page shows the menu buttons on the game's own controller picture.
     skylanders::SetControllerPicture(ssarecomp::ControllerPictureLayout());
     skylanders::RegisterPortalOverlay(drawer);
+    // Player 3's panel (the game's HUD has two players; extra_players_hook.cpp hands it the state).
+    skylanders::RegisterExtraPlayerHud(drawer);
   }
 
   void OnConfigurePaths(rex::PathConfig& paths) override {
@@ -426,21 +525,28 @@ class SsarecompApp : public rex::ReXApp {
     // code page, and this runs on every startup.
     // The build and the machine first: which version a report comes from (no names, no paths).
     REXLOG_INFO("{}", skylanders::xex::BuildAndSystemLine(SKYLANDERS_GAME_TITLE));
+    REXLOG_INFO("{}", skylanders::xex::OriginLine());
     REXLOG_INFO("Checking {} against the pinned SHA-256", skylanders::xex::Utf8(xex));
     const auto result = skylanders::xex::VerifyXex(xex, SKYLANDERS_XEX_SHA256);
     const auto problem = skylanders::xex::DescribeXexProblem(
-        xex, result, SKYLANDERS_XEX_SHA256, SKYLANDERS_GAME_TITLE);
-    if (problem.empty()) {
-      REXLOG_INFO("default.xex verified");
-      return;
+        xex, result, SKYLANDERS_XEX_SHA256, SKYLANDERS_GAME_TITLE, skylanders::menu_draw::GermanText());
+    if (!problem.empty()) Fatal(problem);
+    REXLOG_INFO("default.xex verified");
+    // The text and menus are in a folder per language (text\<language>\global.lxb,
+    // ui\<language>\hudmenu.str); an extract tool that left those folders out gave a game that froze
+    // on its title screen with no word why (CoL #64). Any language folder will do: the game picks one.
+    const auto missing = skylanders::xex::MissingRomFile(game_data_root_, "text/*/global.lxb,ui/*/hudmenu.str");
+    if (!missing.empty()) {
+      Fatal(skylanders::xex::DescribeMissingRomFile(game_data_root_, missing, SKYLANDERS_GAME_TITLE, skylanders::menu_draw::GermanText()));
     }
-    Fatal(problem);
   }
 
  private:
   // Sets a setting's default without overriding what the user put in the settings file.
   static void SetDefault(std::string_view name, std::string_view value) {
-    if (!rex::cvar::HasNonDefaultValue(name) && !rex::cvar::SetFlagByName(name, value)) {
+    // A skip because the settings file or the command line set it (a higher source) is no failure.
+    if (!rex::cvar::HasNonDefaultValue(name) && !rex::cvar::SetFlagAsProgramDefault(name, value) &&
+        rex::cvar::GetFlagSource(name) <= rex::cvar::Source::kProgram) {
       REXLOG_WARN("Could not set {} to {}", name, value);
     }
   }
@@ -449,7 +555,7 @@ class SsarecompApp : public rex::ReXApp {
   // (e.g. no sharpening, "bilinear") stays chosen.
   static void SetDefaultIfUnset(std::string_view name, std::string_view value) {
     if (rex::cvar::GetFlagSource(name) == rex::cvar::Source::kDefault &&
-        !rex::cvar::SetFlagByName(name, value)) {
+        !rex::cvar::SetFlagAsProgramDefault(name, value)) {
       REXLOG_WARN("Could not set {} to {}", name, value);
     }
   }

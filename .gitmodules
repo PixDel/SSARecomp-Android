@@ -1,8 +1,8 @@
 [submodule "thirdparty/rexglue-sdk"]
 	path = thirdparty/rexglue-sdk
 	url = https://github.com/PixDel/rexglue-sdk-android.git
-	branch = android
+	branch = giants-android
 [submodule "thirdparty/skylanders-portal"]
 	path = thirdparty/skylanders-portal
 	url = https://github.com/PixDel/skylanders-portal-android.git
-	branch = android
+	branch = giants-android

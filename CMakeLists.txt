@@ -18,6 +18,10 @@ endif()
 # Vulkan next to D3D12 (the SDK leaves it off on Windows): gpu_backend = "vulkan" picks it; D3D12
 # stays the default (as in SwapForceRecomp, where both ran about equally fast).
 set(REXGLUE_USE_VULKAN ON CACHE BOOL "Enable Vulkan graphics backend")
+# The SDK's native Vulkan renderer (rexgpu-native.dll, by mitch030504, SDK PR #4) next to the Xenos one, picked with
+# gpu_plugin = "native" on Vulkan. A normal variable, not the cache: the SDK's option() keeps it (CMP0077), so an
+# older build folder's cached OFF doesn't win.
+set(REXGLUE_BUILD_NATIVE_GPU ON)
 
 # Builds keep no path of the machine they were made on: the source folder is mapped away in
 # __FILE__ (the logs' source locations) and the debug info, for every target here and in the SDK and
@@ -63,15 +67,38 @@ set(SSARECOMP_SOURCES
     src/settings_pages.cpp
     src/hooks/attribute_cheats_hook.cpp
     src/hooks/extras.cpp
+    src/hooks/extra_players_hook.cpp
+    src/hooks/flip_the_script_hook.cpp
+    src/hooks/cannon_seats_hook.cpp
+    src/hooks/extra_seats.cpp
+    src/hooks/scene_players_hook.cpp
+    src/hooks/rides_hook.cpp
+    src/hooks/frame_memory_hook.cpp
     src/hooks/intro_skip_hook.cpp
+    src/hooks/last_accolade_hook.cpp
+    src/hooks/level_star_hook.cpp
     src/hooks/lua_error_hook.cpp
+    src/hooks/menu_owner_hook.cpp
     src/hooks/multiplier_cheats_hook.cpp
+    src/hooks/cull_guard_hook.cpp
     src/hooks/object_list_guard_hook.cpp
     src/hooks/post_effects_hook.cpp
     src/hooks/scene_size_hook.cpp
+    src/hooks/seller_hook.cpp
+    src/hooks/skip_talks_hook.cpp
+    src/hooks/text_bounds_hook.cpp
+    src/hooks/unused_lines_hook.cpp
     src/hooks/ultrawide_hook.cpp
+    src/hooks/free_camera_hook.cpp
+    src/hooks/gather_hook.cpp
     src/hooks/where_hook.cpp
     src/hooks/anim_race_guard_hook.cpp
+    src/hooks/challenge_treasure_hook.cpp
+    src/hooks/challenge_count_hook.cpp
+    src/hooks/save_before_swap_hook.cpp
+    src/hooks/save_device_hook.cpp
+    src/hooks/hidden_treasure_hook.cpp
+    src/hooks/achievement_fix_hook.cpp
 )
 
 if(WIN32)
@@ -84,7 +111,7 @@ else()
     add_executable(ssarecompiled ${SSARECOMP_SOURCES})
 endif()
 
-rexglue_setup_target(ssarecompiled GPU_PLUGINS xenos)
+rexglue_setup_target(ssarecompiled GPU_PLUGINS xenos native)
 if(ANDROID AND TARGET ssarecompiled_recomp)
     # The NDK turns on -fstack-protector-strong and _FORTIFY_SOURCE for everything; in the
     # recompiled game code (huge functions with local buffers) the checks cost time on every call.

@@ -17,6 +17,17 @@
 setjmp_address = 0x825FECA0
 longjmp_address = 0x825F8430
 
+# 0x826461B8 is in the step of the game's own portal driver (sub_82646190): fmuls f0,f1,f0 turns the seconds since the last
+# step (f1) into the microseconds all its waiting times count down with. Three commands without an answer in 0.3 s each and
+# it starts the portal over, every toy taken off ("Restarting command protocol." is the text beside it, which is how the
+# function was found). Spyro's Adventure runs the driver on a thread of its own, where only a stall is that long. The hook keeps one step at 50 ms or less, so
+# that a wait spans several frames and the answer is read before it ends (Core of Light #316, 8 FPS); shorter steps stay as
+# they are, and nothing but this driver reads the value. skylanders-portal: src/portal_rex/portal_driver_clock.cpp.
+[[midasm_hook]]
+address = 0x826461B8
+name = "PortalDriverClockHook"
+registers = ["f1"]
+
 # 0x829EC1CC is in BinkOpen (sub_829EBEF8, the Bink 1 SDK's: it names "Not a Bink file." at
 # 0x8207B08C), right after its read callback filled the 44-byte header at r1+112 and just before
 # the signature compares (BIKf..BIKi). Found from that error string's only reference.
@@ -27,8 +38,8 @@ address = 0x829EC1CC
 name = "BinkHeaderLoaded"
 registers = ["r1"]
 
-# The scene size hooks (src/hooks/scene_size_hook.cpp, experimental, #30; they do nothing unless
-# scene_size is set). The scene's sizes are constants in the code: found by searching the generated
+# The scene size hooks (src/hooks/scene_size_hook.cpp, #30; on by default with scene_size =
+# 1280x720, they do nothing when it is empty). The scene's sizes are constants in the code: found by searching the generated
 # code for li r5,1120 / li r6,704 and their halves. Safe: each hook changes only registers that hold
 # exactly the game's sizes (1120x704, 560x352, 280x176, the 35 x 22 grid), and only with scene_size
 # set and the 4096-tile EDRAM in use.
@@ -59,6 +70,21 @@ address = 0x828924E0
 name = "SceneGridRowsHook"
 registers = ["r8", "r10"]
 
+# 0x82892528 and 0x82892550 are stw r4,252(r31) and stw r8,304(r31) in the same function: the sun
+# grid's rows split between its two worker threads (rows / 2 in r4, the rest in r8; r5 / r10 hold the
+# rows). With the 40-column grid the hooks give each worker a multiple of 16 cells (10 / 12 rows): a
+# remainder made one cell come out as sky, a light square by the stump on the turtle island (see
+# scene_size_hook.cpp). Safe: only with the grid changed by the hooks, the same rows in total.
+[[midasm_hook]]
+address = 0x82892528
+name = "SceneGridSplitHook"
+registers = ["r4", "r5"]
+
+[[midasm_hook]]
+address = 0x82892550
+name = "SceneGridSplitRestHook"
+registers = ["r8", "r10"]
+
 # 0x827F5794 is stfs f13,17900(r11) in sub_827F56A0, which keeps the display's aspect ratio (the
 # video mode's width over its height, 16:9) at 0x82BB45EC; the cameras take their aspect from it
 # through the renderer's state, and the game widens its horizontal FOV with it (Hor+). Found from
@@ -70,6 +96,21 @@ registers = ["r8", "r10"]
 address = 0x827F5794
 name = "UltrawideAspectHook"
 registers = ["f13"]
+
+# 0x82682998 is stb r30,987(r11) in sub_826828C0, the UI's draw, after it has set up the
+# renderer's state (r11) for the HUD pass: an orthographic camera with the half width at +996 and
+# the view rect at +924..+936, which the render thread turns into a scissor when it isn't -1..1
+# (sub_82630B78). With ultrawide_hud on a wider window, src/hooks/ultrawide_hook.cpp widens the
+# half width and narrows the view rect by 16:9 over the window's aspect: the HUD in the middle of
+# the window in its own proportions, what the game parks beyond the 16:9 screen cut; only while
+# a level plays (not the title's FrontEnd, not loading), those draw no 3D picture behind it. It
+# changes only these three floats of this one pass, before the view is made from them
+# (sub_82255B88).
+# Found 2026-11-28 by changing them there and comparing shots in a 2560x1080 window.
+[[midasm_hook]]
+address = 0x82682998
+name = "UltrawideHudHook"
+registers = ["r11"]
 
 # 0x829EDEB8 is the start of BinkClose (the Bink SDK's: it stops the movie's sound and frees its
 # buffers); its only caller is the game's movie player's close (sub_82852AA8), which clears the
@@ -106,6 +147,39 @@ name = "NullObjectListHook"
 registers = ["r3"]
 return_on_true = true
 
+# 0x82289530 is the start of sub_82289530, which goes on with that walk from the node in 0x82BB4F50
+# (lwz r10,20304(r4) at 0x82289544, then the node's next with lwz r11,4(r10)) until the sentinel. In
+# the first frames the sentinel can be there (NullObjectListHook put it) while the list isn't made
+# yet and the sentinel's own next is still 0: a read of guest 0x4 on the title screen (2026-11-12,
+# a dev kit run, right after NullObjectListHook's warnings; call chain sub_82289530 <-
+# sub_82631098). src/hooks/object_list_guard_hook.cpp returns at once when the node or its next is
+# 0 and leaves the sentinel in 0x82BB4F50, so the caller's loop ends too; with a list it does
+# nothing.
+[[midasm_hook]]
+address = 0x82289530
+name = "NullResumeNodeHook"
+registers = ["r3"]
+return_on_true = true
+
+# 0x822895BC (sub_82289530) and 0x8228968C (sub_822895E0) are the same lwz r9,4(r10) at the end of the walk: r10 is the next
+# (+4) of the node the walk stopped at (r11), read ahead (dcbt) and then run. The two hooks above only look at the node the walk
+# begins with. One further on can also have no next while the list is still being made: a read of guest 0x4 on the title screen
+# (2026-12-25, one start of six, right after NullObjectListHook's warnings; r11 = 40971A80 a real node, r10 = 0).
+# NullNextNodeHook (src/hooks/object_list_guard_hook.cpp) then puts the sentinel into 0x82BB4F50, so the caller's loop ends, and
+# leaves: sub_82289530 has no stack frame there (it ends in a tail call) and returns, sub_822895E0 goes to its epilogue
+# (0x822896A8). With a next it does nothing.
+[[midasm_hook]]
+address = 0x822895BC
+name = "NullNextNodeHook"
+registers = ["r10", "r11"]
+return_on_true = true
+
+[[midasm_hook]]
+address = 0x8228968C
+name = "NullNextNodeHook"
+registers = ["r10", "r11"]
+jump_address_on_true = 0x822896A8
+
 # 0x82631098 is the start of sub_82631098, which runs the tree node in the global 0x82BB4F4C (lwz
 # r31,20300(r27) at 0x826310C0) and first calls sub_826326B8, which reads that node's +872: with the
 # global 0 a read of guest 0x368, SSARecomp #32's crash (seen under RenderDoc and again 2026-10-25
@@ -115,6 +189,118 @@ return_on_true = true
 [[midasm_hook]]
 address = 0x82631098
 name = "NullTreeNodeHook"
+registers = ["r3"]
+return_on_true = true
+
+# 0x829B71D0 is the start of sub_829B71D0, run for a node from sub_82631098's walk: it calls the
+# sixth virtual function of the node's member at +240 (lwz r3,240(r3); lwz r11,0(r3);
+# lwz r10,24(r11); bctrl). That member can already be freed: its vtable word is then a heap address
+# and the call went to guest 0x18C (Core of Light #76's report of 2026-11-12, 0.5.0-beta.6,
+# Level_021: r11 = 45249480, r10 = 0x18C; found from the crash's call chain sub_829B71D0 <-
+# sub_82631098). src/hooks/object_list_guard_hook.cpp returns at once when the member or its vtable
+# isn't in the game's image (0x82000000-0x83000000), before anything is changed; with a live member
+# it does nothing.
+[[midasm_hook]]
+address = 0x829B71D0
+name = "DanglingMemberHook"
+registers = ["r3"]
+return_on_true = true
+
+# 0x829B6FB8, 0x829B7088 and 0x829B7100 are sub_829B71D0's siblings: the other handlers in the same event table
+# (0x820FCA48, handler and event mask pairs; found from the guarded one's address in the image, 2026-11-12). Each
+# begins the same way (mr r31,r3; lwz r3,240(r3)) and uses the member at +240 at once (a virtual call, or its byte
+# at +160 first), so a freed member crashes them alike. sub_82631098's walk calls the handlers through its callback
+# list and reads no result after them (lwz r30,8(r30)), so skipping one is safe. The same DanglingMemberHook returns
+# at once only when that member or its vtable isn't in the game's image; with a live member it does nothing.
+[[midasm_hook]]
+address = 0x829B6FB8
+name = "DanglingMemberHook"
+registers = ["r3"]
+return_on_true = true
+
+[[midasm_hook]]
+address = 0x829B7088
+name = "DanglingMemberHook"
+registers = ["r3"]
+return_on_true = true
+
+[[midasm_hook]]
+address = 0x829B7100
+name = "DanglingMemberHook"
+registers = ["r3"]
+return_on_true = true
+
+# The rare crash on the title screen (2026-12-17): the text drawing (sub_8288C2C8 twice, sub_8288BD38 once) writes the
+# text's bounds into the lux::IMUI object that sub_8288AD50 has just deleted, and another thread may have the block by then.
+# The three addresses are the compares of the object's register with 0 before that write (cmplwi cr6,r31,0 and
+# cmplwi cr6,r29,0); the hook makes the register 0, and the game leaves the write out itself. Found with a run that logged
+# the overwritten object, then by reading; a search through the whole code finds these three places and no others.
+# src/hooks/text_bounds_hook.cpp says why it is safe.
+[[midasm_hook]]
+address = 0x8288C868
+name = "TextBoundsAfterFree"
+registers = ["r31"]
+
+[[midasm_hook]]
+address = 0x8288CA94
+name = "TextBoundsAfterFree"
+registers = ["r31"]
+
+[[midasm_hook]]
+address = 0x8288C1F4
+name = "TextBoundsAfterFree"
+registers = ["r29"]
+
+# 0x8292CC8C lwz r3,8(r6) in sub_8292C6A0, the scene's cull pass: for a node in view it calls the fourth virtual function
+# of [[node + 48] + 8]. Core of Light #183 (a player's report, 2026-12-11): r6 = [node + 48] was 0 and the load read
+# guest 0x8 (host offset 0x201A, named by compiling the generated file with line tables; the report's r6 = 0 and
+# r5 = r25 = the node agree). CullNodeGuard skips such a node to 0x8292CCA8, the loop's next one, as one out of view;
+# with a live owner and object it does nothing (no FPS cost measured). src/hooks/cull_guard_hook.cpp.
+[[midasm_hook]]
+address = 0x8292CC8C
+name = "CullNodeGuard"
+registers = ["r6", "r22", "r24", "r25", "r28"]
+jump_address_on_true = 0x8292CCA8
+
+# 0x8292CD18: the same call in the pass's second loop (loc_8292CCB8, taken by the flag bits of r5; node r29, cursor r26),
+# skipped to 0x8292CD34, that loop's next node (code review 2026-12-12).
+[[midasm_hook]]
+address = 0x8292CD18
+name = "CullNodeGuard2"
+registers = ["r6", "r26", "r24", "r29", "r28"]
+jump_address_on_true = 0x8292CD34
+
+# 0x829B6D28, 0x829B6DA0, 0x829B6E70 and 0x829B6F40: four more handlers of the same family, not in the event table but
+# the third virtual function (slot +8) of classes the object tree's update loops run (sub_82631098 loc_82631294 to
+# loc_826314B0: bctrl, then bl 0x82289530, no result read; vtables 820BB254 -> sub_829B6D28 and 820BB218 ->
+# sub_829B6DA0 seen in a TEMP DIAG run, the other two found by the same start: mr r31,r3; lwz r3,240(r3) and a call
+# through that member's sixth virtual function, the byte at +160 first in 6DA0/6E70). Found 2026-12-03: the night test
+# round's arena sweep crashed leaving PvP_Level_001, route ssa_pvp_switch reproduces it (crash after 1 to 4 arena
+# switches): "Call to invalid or unregistered function at guest address 0x84 / 0x184", r3 = the member (freed, its
+# vtable word a heap address in r11), r12 = 0x826314C0 (the prologue of the handler called from loop 4), right after
+# DanglingMemberHook warnings of the siblings. Same hook, same reasoning: it returns at once only when the member or its
+# vtable isn't in the game's image; with a live member it does nothing, and the loop reads nothing back.
+[[midasm_hook]]
+address = 0x829B6D28
+name = "DanglingMemberHook"
+registers = ["r3"]
+return_on_true = true
+
+[[midasm_hook]]
+address = 0x829B6DA0
+name = "DanglingMemberHook"
+registers = ["r3"]
+return_on_true = true
+
+[[midasm_hook]]
+address = 0x829B6E70
+name = "DanglingMemberHook"
+registers = ["r3"]
+return_on_true = true
+
+[[midasm_hook]]
+address = 0x829B6F40
+name = "DanglingMemberHook"
 registers = ["r3"]
 return_on_true = true
 
@@ -157,6 +343,72 @@ address = 0x8276219C
 name = "ElementLevelHook"
 registers = ["r29", "r30"]
 
+# Stars the original never gives (SSARecomp #67, Core of Light #189); src/hooks/level_star_hook.cpp has the whole story.
+# 0x82763A38 is cmpw cr6,r11,r10 in sub_82763990, a level's goals: r11 the most enemies defeated in one run, r10 the
+# level's enemy goal, r3 the level's block of numbers. Empire of Ice and Quicksilver Vault ask for 59 and 78, more than
+# they have (players' finished saves: 57 and 77). Found 2026-12-22 by reading the function that sets the goals' bits and
+# the saves. Safe: the hook changes only the compare's r10 for those two levels, r10 is loaded anew right after.
+[[midasm_hook]]
+address = 0x82763A38
+name = "EnemyGoalHook"
+registers = ["r3", "r10"]
+
+# 0x82763A54 is cmpw cr6,r11,r10 in the same function: r11 the areas found, r10 the level's goal, r3 the level's block.
+# Dragon's Peak has 6 areas, but the chapter list asks for 8, so its third star never showed (Core of Light #189). Found
+# 2026-12-23 by logging the numbers of all 26 levels in the hub and in the levels. Safe: only the compare's r10 changes,
+# for this one level (known by its three goals), and r10 is loaded anew right after.
+[[midasm_hook]]
+address = 0x82763A54
+name = "AreaGoalHook"
+registers = ["r3", "r10"]
+
+# 0x826E0C8C is the bl to the level's numbers in sub_826E09B0, the death handler, on the way that counts a death of the
+# players' side (r31 the one who died). The hook only reads and logs whose death it was.
+[[midasm_hook]]
+address = 0x826E0C8C
+name = "DeathCountHook"
+registers = ["r31"]
+
+# 0x82765B44 is cmpwi cr6,r11,0 in sub_82765908, the level's end: r11 the run's deaths, "a run without a death" is
+# stored only at 0. The hook takes off the deaths that weren't a player's. Safe: r11 is used by this compare only.
+[[midasm_hook]]
+address = 0x82765B44
+name = "RunDeathsHook"
+registers = ["r11"]
+
+# 0x8276DA98 is lis r11,-20924 in sub_8276D9E0, a level's result, on the way of a finished level only (not a Heroic
+# Challenge): r30 is the hash of the level's name. The hook tells a Soul Gem or Nuzlocke run that the level was finished;
+# the save's own flag goes up only the first time. Found 2026-12-23 with the kit's levelend. Safe: it only reads r30.
+[[midasm_hook]]
+address = 0x8276DA98
+name = "LevelEndedHook"
+registers = ["r30"]
+
+# 0x8276C770 is addi r6,r1,144 in sub_8276C700, the handing out of a collectible (its award, message and preview): r25
+# points at the object's item name (+448) and kind (+452), both CRC-32. The hook notes which Soul Gem it is, for the levels
+# with two of them: the save only counts them. Found statically 2026-12-24 from the class SpyroCollectionChampionUpgradeMedal
+# (its factory sub_82768190); the item names UPGRADE_LvNN stand in the levels' texts. Safe: it only reads those two words.
+[[midasm_hook]]
+address = 0x8276C770
+name = "SoulGemTakenHook"
+registers = ["r25"]
+
+# "Gotta buy them all" (Core of Light #222). 0x8274B1DC is cmplwi cr6,r30,511 in sub_8274B040, an upgrade's
+# purchase: r30 is the Skylander's "upgrades" field (CRC-32 E6DB5005) with the new upgrade's bit, and the achievement
+# (28) comes only when it is 0x1FF or 0x2FF (the next compare, 767). The game keeps an element-collection value
+# (0-3) in bits 11-12 of the same field (mask 0x1800, sub_82765BD0), so with that value above 0 the test never
+# matched. Found statically (2026-12-10): the field's layout from sub_82766FF8 / sub_82765BD0; on a figure the value is
+# Flags1 bits 10-11 (the figure orders its bits differently: path in bits 0/1, upgrades in 2-9), and test figures
+# from a real collection carry it at 3 (Flags1 000C00). src/hooks/achievement_fix_hook.cpp clears bits 11-12 in r30
+# before the compare; every other bit counts as before. Safe: r30 is read only by the two compares (the branches after
+# them never use it, and the epilogue restores the caller's r30); the field the game writes and saves is not touched.
+# The label is reached from two places (after "I love shopping" and when it is skipped); the generator puts a midasm
+# hook after its label (ElementLevelHook at loc_8276219C is one), so both run it.
+[[midasm_hook]]
+address = 0x8274B1DC
+name = "BuyThemAllMask"
+registers = ["r30"]
+
 [functions]
 # Function starts the analyzer put one instruction late (SSARecomp #33 / GiantsRecomp #23), found in
 # the whole code (a dump of guest memory with the input script's `save`): right after a `blr`, an
@@ -190,3 +442,1704 @@ registers = ["r29", "r30"]
 address = 0x82852E28
 name = "MovieEndCheckHook"
 registers = ["r3"]
+
+# Free camera (free_camera, off by default). 0x826340A0 is the start of sub_826340A0, which derives
+# a render state's matrices (world, view x projection, its inverse, culling planes) from the view
+# matrix at +0x170; r3 = the state. Found 2026-11-20 with the input script's write watches on the
+# main scene's camera in the hub (its writers sub_82857230, sub_82857360 and sub_828578E8 each call
+# it right after writing the view). src/hooks/free_camera_hook.cpp only changes the view of a state
+# whose camera is the game's unturned one while the player has turned the camera (passes such as
+# the button prompts, "3D Button", take their own copy of it); with the option off it returns at once.
+[[midasm_hook]]
+address = 0x826340A0
+name = "FreeCameraHook"
+registers = ["r3"]
+
+# Free camera: sub_828578E8, the main scene's per-frame build (r4 = the game camera's transform, r5 + 148
+# its field of view), is wrapped with REX_HOOK_RAW in src/hooks/free_camera_hook.cpp (no entry here).
+
+# Free camera: 0x82854AEC is right after the game's pad read (bl 0x822de498, XamInputGetState; the
+# only caller), r3 = its result, the X_INPUT_STATE at r1+96. FreeCameraPadHook turns the sticks by the
+# turned camera's yaw (so up goes into the screen), aims the right stick by the player's facing, and
+# hides the right stick from the game while the left trigger turns the camera; only the guest's copy
+# of the state is changed, and nothing with the option off.
+[[midasm_hook]]
+address = 0x82854AEC
+name = "FreeCameraPadHook"
+registers = ["r1", "r3"]
+
+# Heroic Challenges 6 and 11 (Core of Light #178): 0x82768754 is in sub_82768728, the collection
+# objects' activation (the fifth function of the vtable at 0x820AF5B4), right after bl 0x82763FC0 asks
+# whether the object's save flag (its +448) is set; the clrlwi r11,r3,24 here reads that answer, and a
+# set flag removes the object. The masks that end Challenge_Level_005 and Challenge_Level_010 are
+# legendary treasures (+452 = CRC-32 of "legendary treasure") that carry the flags LEGEND_Lv39 and
+# LEGEND_Lv10 of two story levels' treasures, so on a save that has those the mask is removed as soon
+# as it appears. Found by bisecting a player's save and reading the flags out of the challenges' data
+# (dev kit strm_grep.py over all 32 challenges). src/hooks/challenge_treasure_hook.cpp answers "not
+# collected" only for a legendary treasure while a Challenge_Level_NNN plays; the save and every other
+# object are left as they are, and picking the mask up sets a flag that is already set.
+[[midasm_hook]]
+address = 0x82768754
+name = "ChallengeTreasureHook"
+registers = ["r3", "r31"]
+
+# A Heroic Challenge that counts defeats got stuck (Chompy Chomp-Down at 88 of 100, a player's report 2026-12-25):
+# 0x827B83D8 is in lux::GroupDead's update (sub_827B82A8, slot 2 of vtable 0x820ACC64), in the branch that reports each defeat
+# (+96), where it calls sub_82209500 to leave the update list as soon as nobody of its group is alive. Enemies who come
+# later, out of barrels, were never counted then. Found by reading the function and the level's objects. Safe: only two
+# levels use this branch (Challenge_Level_000 and 015), and the jump goes where the function goes anyway while an enemy lives.
+[[midasm_hook]]
+address = 0x827B83D8
+name = "ChallengeCountGoesOn"
+registers = ["r28"]
+jump_address_on_true = 0x827B83FC
+
+# The magic item Hidden Treasure (SSARecomp #73): 0x8296289C is in sub_82962848, the item's start, right after
+# subf r30,r8,r10 made the number of the chest's place (a random number modulo the count) and before rlwinm r10,r30,3
+# turns it into the place's offset in the list at r11 (8 bytes each; the count is at 132(r1)). Found by reading the
+# function; the places are the level's objects with a SpyroHiddenTreasure part. src/hooks/hidden_treasure_hook.cpp
+# moves on to the next place when a player can't reach the drawn one. Safe: only r30 changes, always to a number
+# below the count, and only for the few places on the hook's list.
+[[midasm_hook]]
+address = 0x8296289C
+name = "HiddenTreasurePlaceHook"
+registers = ["r1", "r11", "r30"]
+
+# ---- A third player (src/hooks/extra_players_hook.cpp, Core of Light #183; experimental, only with extra_players on) ----
+# The game keeps two players' (and the companion's) data in two- or three-wide tables; these hooks give player 3 places
+# of its own. Every one returns at once while extra_players is off, so the game runs as before. Found and checked in
+# the 3-player experiments 2026-12-01..04 (layers 1, 2, 4, 5, 6 of extra_players_hook.cpp's comment).
+
+# Layer 1: every 'player -> pad' read of the session table session[(player + 10) * 4] (player 3's read +52, a state
+# field), one hook per site (found by the maintainer's pad_read_sites.py over the session code); player 3 reads pad 3
+# (ExtraPlayersPadRead_* in extra_players_pad_sites.inc). Only the register for player 3 changes.
+# sub_827E4118: the pad read at 827E41D0 (lwzx r30 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E41D4
+name = "ExtraPlayersPadRead_827E41D4"
+registers = ["r11", "r30", "r31"]
+
+# sub_827E4118: the pad read at 827E44F0 (lwzx r30 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E44F4
+name = "ExtraPlayersPadRead_827E44F4"
+registers = ["r11", "r30", "r31"]
+
+# sub_827E4118: the pad read at 827E463C (lwzx r27 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E4640
+name = "ExtraPlayersPadRead_827E4640"
+registers = ["r11", "r27", "r31"]
+
+# sub_827E4118: the pad read at 827E4AE4 (lwzx r30 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E4AE8
+name = "ExtraPlayersPadRead_827E4AE8"
+registers = ["r11", "r30", "r31"]
+
+# sub_827E4118: the pad read at 827E4CAC (lwzx r4 from session[(player + 10) * 4]); r10 = player + 10.
+[[midasm_hook]]
+address = 0x827E4CB0
+name = "ExtraPlayersPadRead_827E4CB0"
+registers = ["r10", "r4", "r31"]
+
+# sub_827E4118: the pad read at 827E4DD4 (lwzx r9 from session[(player + 10) * 4]); r8 = (player + 10) * 4.
+[[midasm_hook]]
+address = 0x827E4DD8
+name = "ExtraPlayersPadRead4_827E4DD8"
+registers = ["r8", "r9", "r31"]
+
+# sub_827E6050: the pad read at 827E6378 (lwzx r26 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E637C
+name = "ExtraPlayersPadRead_827E637C"
+registers = ["r11", "r26", "r31"]
+
+# sub_827E6050: the pad read at 827E6B7C (lwzx r11 from session[(player + 10) * 4]); r9 = (player + 10) * 4.
+[[midasm_hook]]
+address = 0x827E6B80
+name = "ExtraPlayersPadRead4_827E6B80"
+registers = ["r9", "r11", "r31"]
+
+# sub_827E6050: the pad read at 827E7178 (lwzx r29 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E717C
+name = "ExtraPlayersPadRead_827E717C"
+registers = ["r11", "r29", "r31"]
+
+# sub_827E6050: the pad read at 827E765C (lwzx r28 from session[(player + 10) * 4]); r7 = player + 10.
+[[midasm_hook]]
+address = 0x827E7660
+name = "ExtraPlayersPadRead_827E7660"
+registers = ["r7", "r28", "r31"]
+
+# sub_827E6050: the pad read at 827E7684 (lwzx r10 from session[(player + 10) * 4]); r3 = player + 10.
+[[midasm_hook]]
+address = 0x827E7688
+name = "ExtraPlayersPadRead_827E7688"
+registers = ["r3", "r10", "r31"]
+
+# sub_827E3168: the pad read at 827E3220 (lwzx r26 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E3224
+name = "ExtraPlayersPadRead_827E3224"
+registers = ["r11", "r26", "r31"]
+
+# sub_827E3168: the pad read at 827E360C (lwzx r30 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E3610
+name = "ExtraPlayersPadRead_827E3610"
+registers = ["r11", "r30", "r31"]
+
+# sub_827E3168: the pad read at 827E3920 (lwzx r30 from session[(player + 10) * 4]); r10 = player + 10.
+[[midasm_hook]]
+address = 0x827E3924
+name = "ExtraPlayersPadRead_827E3924"
+registers = ["r10", "r30", "r31"]
+
+# sub_827E3168: the pad read at 827E3BFC (lwzx r28 from session[(player + 10) * 4]); r10 = player + 10.
+[[midasm_hook]]
+address = 0x827E3C00
+name = "ExtraPlayersPadRead_827E3C00"
+registers = ["r10", "r28", "r31"]
+
+# sub_827E9780: the pad read at 827E9B00 (lwzx r30 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E9B04
+name = "ExtraPlayersPadRead_827E9B04"
+registers = ["r11", "r30", "r24"]
+
+# sub_827E9780: the pad read at 827EA098 (lwzx r30 from session[(player + 10) * 4]); r7 = player + 10.
+[[midasm_hook]]
+address = 0x827EA09C
+name = "ExtraPlayersPadRead_827EA09C"
+registers = ["r7", "r30", "r24"]
+
+# sub_827E9780: the pad read at 827EA0C0 (lwzx r4 from session[(player + 10) * 4]); r11 = (player + 10) * 4.
+[[midasm_hook]]
+address = 0x827EA0C4
+name = "ExtraPlayersPadRead4_827EA0C4"
+registers = ["r11", "r4", "r24"]
+
+# sub_827E9780: the pad read at 827EA9D8 (lwzx r31 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827EA9DC
+name = "ExtraPlayersPadRead_827EA9DC"
+registers = ["r11", "r31", "r24"]
+
+# sub_827E9780: the pad read at 827EB058 (lwzx r30 from session[(player + 10) * 4]); r7 = player + 10.
+[[midasm_hook]]
+address = 0x827EB05C
+name = "ExtraPlayersPadRead_827EB05C"
+registers = ["r7", "r30", "r24"]
+
+# sub_827E9780: the pad read at 827EB080 (lwzx r10 from session[(player + 10) * 4]); r3 = player + 10.
+[[midasm_hook]]
+address = 0x827EB084
+name = "ExtraPlayersPadRead_827EB084"
+registers = ["r3", "r10", "r24"]
+
+# sub_827E5078: the pad read at 827E5128 (lwzx r28 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E512C
+name = "ExtraPlayersPadRead_827E512C"
+registers = ["r11", "r28", "r31"]
+
+# sub_827E5078: the pad read at 827E5348 (lwzx r7 from session[(player + 10) * 4]); r9 = player + 10.
+[[midasm_hook]]
+address = 0x827E534C
+name = "ExtraPlayersPadRead_827E534C"
+registers = ["r9", "r7", "r31"]
+
+# sub_827E5078: the pad read at 827E55D4 (lwzx r25 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E55D8
+name = "ExtraPlayersPadRead_827E55D8"
+registers = ["r11", "r25", "r31"]
+
+# sub_827E5078: the pad read at 827E570C (lwzx r9 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E5710
+name = "ExtraPlayersPadRead_827E5710"
+registers = ["r11", "r9", "r31"]
+
+# sub_827E5078: the pad read at 827E5898 (lwzx r30 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E589C
+name = "ExtraPlayersPadRead_827E589C"
+registers = ["r11", "r30", "r31"]
+
+# sub_827E5078: the pad read at 827E5A0C (lwzx r4 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E5A10
+name = "ExtraPlayersPadRead_827E5A10"
+registers = ["r11", "r4", "r31"]
+
+# sub_827E5078: the pad read at 827E5AC0 (lwzx r30 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E5AC4
+name = "ExtraPlayersPadRead_827E5AC4"
+registers = ["r11", "r30", "r31"]
+
+# sub_8241AE40: the pad read at 8241BBFC (lwzx r30 from session[(player + 10) * 4]); r11 = (player + 10) * 4.
+[[midasm_hook]]
+address = 0x8241BC00
+name = "ExtraPlayersPadRead4_8241BC00"
+registers = ["r11", "r30", "r23"]
+
+# sub_827E24E8: the pad read at 827E2684 (lwzx r31 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E2688
+name = "ExtraPlayersPadRead_827E2688"
+registers = ["r11", "r31", "r28"]
+
+# sub_827E78F0: the pad read at 827E7BD0 (lwzx r30 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E7BD4
+name = "ExtraPlayersPadRead_827E7BD4"
+registers = ["r11", "r30", "r31"]
+
+# sub_827E78F0: the pad read at 827E8014 (lwzx r27 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E8018
+name = "ExtraPlayersPadRead_827E8018"
+registers = ["r11", "r27", "r31"]
+
+# Layer 2: the character manager's (0x82C59660) per-pad base computations (found by padmgr_sites.py: an add whose
+# result is the base of the record at +17120 + 32 * pad or the byte at +17184 + pad); pads 3..5 get records of our
+# own (ExtraPlayersMgr_* in extra_players_mgr_sites.inc). Pads 0..2 are left as they are.
+# sub_828F6260: the add at 828F64EC (off): r28 = pad, r27 = the manager, r11 = manager + 32 * pad.
+[[midasm_hook]]
+address = 0x828F64F0
+name = "ExtraPlayersMgr_828F64F0"
+registers = ["r28", "r27", "r11"]
+
+# sub_828F6260: the add at 828F65D4 (off): r28 = pad, r27 = the manager, r11 = manager + 32 * pad.
+[[midasm_hook]]
+address = 0x828F65D8
+name = "ExtraPlayersMgr_828F65D8"
+registers = ["r28", "r27", "r11"]
+
+# sub_828F7CC0: the add at 828F7E60 (off): r28 = pad, r31 = the manager, r7 = manager + 32 * pad.
+[[midasm_hook]]
+address = 0x828F7E64
+name = "ExtraPlayersMgr_828F7E64"
+registers = ["r28", "r31", "r7"]
+
+# sub_828F7CC0: the add at 828F7E70 (rec): r28 = pad, r31 = the manager, r29 = its record.
+[[midasm_hook]]
+address = 0x828F7E74
+name = "ExtraPlayersMgr_828F7E74"
+registers = ["r28", "r31", "r29"]
+
+# sub_828F7CC0: the add at 828F7F3C (off): r28 = pad, r31 = the manager, r9 = manager + 32 * pad.
+[[midasm_hook]]
+address = 0x828F7F40
+name = "ExtraPlayersMgr_828F7F40"
+registers = ["r28", "r31", "r9"]
+
+# sub_828F7CC0: the add at 828F7F44 (rec): r28 = pad, r31 = the manager, r29 = its record.
+[[midasm_hook]]
+address = 0x828F7F48
+name = "ExtraPlayersMgr_828F7F48"
+registers = ["r28", "r31", "r29"]
+
+# sub_828F7CC0: the add at 828F8048 (byte): r11 / r31 = pad and the manager, r10 = manager + pad.
+[[midasm_hook]]
+address = 0x828F804C
+name = "ExtraPlayersMgr_828F804C"
+registers = ["r11", "r31", "r10"]
+
+# sub_828F7CC0: the add at 828F8060 (off_cur): r31 = the manager (pad from its +17116), r10 = manager + 32 * pad.
+[[midasm_hook]]
+address = 0x828F8064
+name = "ExtraPlayersMgr_828F8064"
+registers = ["r31", "r10"]
+
+# sub_828F7CC0: the add at 828F8068 (rec_cur): r31 = the manager (pad from its +17116), r9 = the record.
+[[midasm_hook]]
+address = 0x828F806C
+name = "ExtraPlayersMgr_828F806C"
+registers = ["r31", "r9"]
+
+# sub_828F7CC0: the add at 828F80A8 (rec_cur): r31 = the manager (pad from its +17116), r10 = the record.
+[[midasm_hook]]
+address = 0x828F80AC
+name = "ExtraPlayersMgr_828F80AC"
+registers = ["r31", "r10"]
+
+# sub_828F7CC0: the add at 828F80C0 (off_cur): r31 = the manager (pad from its +17116), r11 = manager + 32 * pad.
+[[midasm_hook]]
+address = 0x828F80C4
+name = "ExtraPlayersMgr_828F80C4"
+registers = ["r31", "r11"]
+
+# sub_828F7CC0: the add at 828F80F4 (off_cur): r31 = the manager (pad from its +17116), r11 = manager + 32 * pad.
+[[midasm_hook]]
+address = 0x828F80F8
+name = "ExtraPlayersMgr_828F80F8"
+registers = ["r31", "r11"]
+
+# sub_828F7CC0: the add at 828F8114 (off): r11 = pad, r31 = the manager, r10 = manager + 32 * pad.
+[[midasm_hook]]
+address = 0x828F8118
+name = "ExtraPlayersMgr_828F8118"
+registers = ["r11", "r31", "r10"]
+
+# sub_828F7CC0: the add at 828F8138 (byte): r31 / r11 = pad and the manager, r8 = manager + pad.
+[[midasm_hook]]
+address = 0x828F813C
+name = "ExtraPlayersMgr_828F813C"
+registers = ["r31", "r11", "r8"]
+
+# sub_828F7CC0: the add at 828F8144 (byte_cur): r31 = the manager (pad from its +17116), r11 = manager + pad.
+[[midasm_hook]]
+address = 0x828F8148
+name = "ExtraPlayersMgr_828F8148"
+registers = ["r31", "r11"]
+
+# sub_828F3FD0: the add at 828F3FEC (rec): r4 = pad, r3 = the manager, r31 = its record.
+[[midasm_hook]]
+address = 0x828F3FF0
+name = "ExtraPlayersMgr_828F3FF0"
+registers = ["r4", "r3", "r31"]
+
+# sub_828F3FD0: the add at 828F4018 (off): r28 = pad, r29 = the manager, r30 = manager + 32 * pad.
+[[midasm_hook]]
+address = 0x828F401C
+name = "ExtraPlayersMgr_828F401C"
+registers = ["r28", "r29", "r30"]
+
+# sub_828F3FD0: the add at 828F4044 (byte): r28 / r29 = pad and the manager, r10 = manager + pad.
+[[midasm_hook]]
+address = 0x828F4048
+name = "ExtraPlayersMgr_828F4048"
+registers = ["r28", "r29", "r10"]
+
+# sub_827F3080: the add at 827F30A4 (byte): r3 / r27 = pad and the manager, r11 = manager + pad.
+[[midasm_hook]]
+address = 0x827F30A8
+name = "ExtraPlayersMgr_827F30A8"
+registers = ["r3", "r27", "r11"]
+
+# sub_828F79C0: the add at 828F7C98 (off): r25 = pad, r24 = the manager, r11 = manager + 32 * pad.
+[[midasm_hook]]
+address = 0x828F7C9C
+name = "ExtraPlayersMgr_828F7C9C"
+registers = ["r25", "r24", "r11"]
+
+# Layer 4: the spawn manager's per-player character hashes (0x82C58DB0 +0/+4; player 3's +12 is the join matrix):
+# players 3..5 in slots of our own (ExtraPlayersHashWrite before the one write 0x827F340C, ExtraPlayersHashRead
+# after the six reads; sites from the maintainer's spawnmgr_sites.py). Players 0/1 are left as they are.
+[[midasm_hook]]
+address = 0x827F340C
+name = "ExtraPlayersHashWrite"
+registers = ["r10", "r9", "r30"]
+
+# 827F2A8C lwzx r3,r29,r24: a player's character hash read (manager + 4 * player); player 3..5's from our slot.
+[[midasm_hook]]
+address = 0x827F2A8C
+name = "ExtraPlayersHashRead"
+registers = ["r3", "r29", "r24"]
+after_instruction = true
+
+# 827F2AA8 lwzx r9,r29,r24: a player's character hash read (manager + 4 * player); player 3..5's from our slot.
+[[midasm_hook]]
+address = 0x827F2AA8
+name = "ExtraPlayersHashRead"
+registers = ["r9", "r29", "r24"]
+after_instruction = true
+
+# 827F2B08 lwzx r7,r29,r24: a player's character hash read (manager + 4 * player); player 3..5's from our slot.
+[[midasm_hook]]
+address = 0x827F2B08
+name = "ExtraPlayersHashRead"
+registers = ["r7", "r29", "r24"]
+after_instruction = true
+
+# 827F2BB0 lwzx r5,r29,r24: a player's character hash read (manager + 4 * player); player 3..5's from our slot.
+[[midasm_hook]]
+address = 0x827F2BB0
+name = "ExtraPlayersHashRead"
+registers = ["r5", "r29", "r24"]
+after_instruction = true
+
+# 827F2C8C lwzx r11,r29,r24: a player's character hash read (manager + 4 * player); player 3..5's from our slot.
+[[midasm_hook]]
+address = 0x827F2C8C
+name = "ExtraPlayersHashRead"
+registers = ["r11", "r29", "r24"]
+after_instruction = true
+
+# 827F34BC lwzx r10,r11,r30: a player's character hash read (manager + 4 * player); player 3..5's from our slot.
+[[midasm_hook]]
+address = 0x827F34BC
+name = "ExtraPlayersHashRead"
+registers = ["r10", "r11", "r30"]
+after_instruction = true
+
+# Layer 4: the seventh read of a player's character hash (sub_827F2758 0x827F28AC), before the load (its destination is
+# its index register): player 3's index points at our slot.
+[[midasm_hook]]
+address = 0x827F28AC
+name = "ExtraPlayersHashReadBefore"
+registers = ["r9", "r26"]
+
+# Layer 6: a player >= 3's spawn queue node gets player 1's matrix, or waits without a player 1 (extra_players_hook.cpp).
+[[midasm_hook]]
+address = 0x827F34B4
+name = "ExtraPlayersSpawnNodeFix"
+registers = ["r31", "r30"]
+
+# Layer 5: player >= 3's two-wide session words (sub_827E5078 0x827E5D5C: +32 + 4p and +184 + 4p) go to our block.
+[[midasm_hook]]
+address = 0x827E5D78
+name = "ExtraPlayersSessionWrite"
+registers = ["r11", "r7", "r30", "r31"]
+
+# Layer 4: an eighth read of a player's character hash, sub_827F24D8(manager r3, player r4) at its start
+# (lwzx r4,r10,r3, r10 = player * 4; missed by the site census, which knew the manager only from its accessor): after
+# the load, player 3's from our slot (ExtraPlayersHashRead).
+[[midasm_hook]]
+address = 0x827F24F8
+name = "ExtraPlayersHashRead"
+registers = ["r4", "r10", "r3"]
+after_instruction = true
+
+# Layer 4b: the spawn manager's player names (+157 + 32 * player; player 3's overlapped the handle at +264, which the
+# next level reset released: a crash, extra_players_hook.cpp). sub_827F24D8's five name addresses
+# (addi rD,r11,157 with r11 = manager + 32 * player), after the instruction: player 3..5's go to our names block.
+[[midasm_hook]]
+address = 0x827F2588
+name = "ExtraPlayersNameBase"
+registers = ["r11"]
+after_instruction = true
+
+# 827F25CC addi r3,r11,157: a name's address (manager + 157 + 32 * player); player 3..5's moves to our names.
+[[midasm_hook]]
+address = 0x827F25CC
+name = "ExtraPlayersNameBase"
+registers = ["r3"]
+after_instruction = true
+
+# 827F25F4 addi r11,r11,157: a name's address (manager + 157 + 32 * player); player 3..5's moves to our names.
+[[midasm_hook]]
+address = 0x827F25F4
+name = "ExtraPlayersNameBase"
+registers = ["r11"]
+after_instruction = true
+
+# 827F2684 addi r11,r11,157: a name's address (manager + 157 + 32 * player); player 3..5's moves to our names.
+[[midasm_hook]]
+address = 0x827F2684
+name = "ExtraPlayersNameBase"
+registers = ["r11"]
+after_instruction = true
+
+# 827F26DC addi r11,r11,157: a name's address (manager + 157 + 32 * player); player 3..5's moves to our names.
+[[midasm_hook]]
+address = 0x827F26DC
+name = "ExtraPlayersNameBase"
+registers = ["r11"]
+after_instruction = true
+
+# Layer 4b: the four name copy loops (sub_827F2758 x2, sub_827EC8A8 x2): r10 = 32 * player - source + manager + 157,
+# then stbx r9,r10,r11 with r11 = the source; after the addi, a destination (r10 + r11) in player 3..5's names goes to
+# our names block. Players 0/1 and the companion are left as they are.
+[[midasm_hook]]
+address = 0x827F28FC
+name = "ExtraPlayersNameCopy"
+registers = ["r10", "r11"]
+after_instruction = true
+
+# 827F29D8 addi r10,r10,157: a name copy's destination; player 3..5's into our names (a non-text source copies empty).
+[[midasm_hook]]
+address = 0x827F29D8
+name = "ExtraPlayersNameCopy"
+registers = ["r10", "r11"]
+after_instruction = true
+
+# 827ECAA4 addi r10,r10,157: a name copy's destination; player 3..5's into our names (a non-text source copies empty).
+[[midasm_hook]]
+address = 0x827ECAA4
+name = "ExtraPlayersNameCopy"
+registers = ["r10", "r11"]
+after_instruction = true
+
+# 827ECAD4 addi r10,r10,157: a name copy's destination; player 3..5's into our names (a non-text source copies empty).
+[[midasm_hook]]
+address = 0x827ECAD4
+name = "ExtraPlayersNameCopy"
+registers = ["r10", "r11"]
+after_instruction = true
+
+# Layer 9 (2026-12-04): the session's per-player tables, session + 4 * (player + K), found by
+# kit/indexed_sites.py in the session's functions; for player 3 these sites hit the next fields (the give state,
+# the give's entry), which crashed two level changes after a join (CoL #183). Loads and stores run before the
+# instruction and skip it for a player 3..5 of the session (our block instead); an add moves the address after it.
+# Players 0..2 and other objects run unchanged (extra_players_hook.cpp SessionLoad / SessionStore / SessionAdd).
+
+# 827E3A94 add r11,r11,r31: table +32 (the session words, two wide).
+[[midasm_hook]]
+address = 0x827E3A94
+name = "ExtraPlayersSessionAdd_827E3A94"
+registers = ["r11", "r31"]
+after_instruction = true
+
+# 827E3D60 add r11,r11,r31: table +32 (the session words, two wide).
+[[midasm_hook]]
+address = 0x827E3D60
+name = "ExtraPlayersSessionAdd_827E3D60"
+registers = ["r11", "r31"]
+after_instruction = true
+
+# 827E4E1C add r11,r11,r31: table +32 (the session words, two wide).
+[[midasm_hook]]
+address = 0x827E4E1C
+name = "ExtraPlayersSessionAdd_827E4E1C"
+registers = ["r11", "r31"]
+after_instruction = true
+
+# 827E5C04 add r11,r11,r31: table +32 (the session words, two wide).
+[[midasm_hook]]
+address = 0x827E5C04
+name = "ExtraPlayersSessionAdd_827E5C04"
+registers = ["r11", "r31"]
+after_instruction = true
+
+# 827E7638 add r11,r11,r31: table +32 (the session words, two wide).
+[[midasm_hook]]
+address = 0x827E7638
+name = "ExtraPlayersSessionAdd_827E7638"
+registers = ["r11", "r31"]
+after_instruction = true
+
+# 827EA074 add r11,r11,r24: table +32 (the session words, two wide).
+[[midasm_hook]]
+address = 0x827EA074
+name = "ExtraPlayersSessionAdd_827EA074"
+registers = ["r11", "r24"]
+after_instruction = true
+
+# 827EB034 add r11,r11,r24: table +32 (the session words, two wide).
+[[midasm_hook]]
+address = 0x827EB034
+name = "ExtraPlayersSessionAdd_827EB034"
+registers = ["r11", "r24"]
+after_instruction = true
+
+# 827E8DA0 lwzx r9,r10,r31: table +32 (the session words, two wide).
+[[midasm_hook]]
+address = 0x827E8DA0
+name = "ExtraPlayersSessionLoad_827E8DA0"
+registers = ["r9", "r10", "r31"]
+jump_address_on_true = 0x827E8DA4
+
+# 827E4DE4 lwzx r4,r7,r31: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827E4DE4
+name = "ExtraPlayersSessionLoad_827E4DE4"
+registers = ["r4", "r7", "r31"]
+jump_address_on_true = 0x827E4DE8
+
+# 827E762C lwzx r11,r10,r31: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827E762C
+name = "ExtraPlayersSessionLoad_827E762C"
+registers = ["r11", "r10", "r31"]
+jump_address_on_true = 0x827E7630
+
+# 827E8EA8 lwzx r26,r10,r31: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827E8EA8
+name = "ExtraPlayersSessionLoad_827E8EA8"
+registers = ["r26", "r10", "r31"]
+jump_address_on_true = 0x827E8EAC
+
+# 827E8ED0 lwzx r4,r10,r31: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827E8ED0
+name = "ExtraPlayersSessionLoad_827E8ED0"
+registers = ["r4", "r10", "r31"]
+jump_address_on_true = 0x827E8ED4
+
+# 827EA068 lwzx r11,r10,r24: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827EA068
+name = "ExtraPlayersSessionLoad_827EA068"
+registers = ["r11", "r10", "r24"]
+jump_address_on_true = 0x827EA06C
+
+# 827EB028 lwzx r11,r10,r24: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827EB028
+name = "ExtraPlayersSessionLoad_827EB028"
+registers = ["r11", "r10", "r24"]
+jump_address_on_true = 0x827EB02C
+
+# 827E73B4 stwx r29,r8,r31: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827E73B4
+name = "ExtraPlayersSessionStore_827E73B4"
+registers = ["r29", "r8", "r31"]
+jump_address_on_true = 0x827E73B8
+
+# 827E73D8 stwx r10,r3,r31: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827E73D8
+name = "ExtraPlayersSessionStore_827E73D8"
+registers = ["r10", "r3", "r31"]
+jump_address_on_true = 0x827E73DC
+
+# 827E7414 stwx r10,r8,r31: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827E7414
+name = "ExtraPlayersSessionStore_827E7414"
+registers = ["r10", "r8", "r31"]
+jump_address_on_true = 0x827E7418
+
+# 827E7438 stwx r29,r3,r31: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827E7438
+name = "ExtraPlayersSessionStore_827E7438"
+registers = ["r29", "r3", "r31"]
+jump_address_on_true = 0x827E743C
+
+# 827E7FBC stwx r7,r9,r31: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827E7FBC
+name = "ExtraPlayersSessionStore_827E7FBC"
+registers = ["r7", "r9", "r31"]
+jump_address_on_true = 0x827E7FC0
+
+# 827E7FE0 stwx r8,r9,r31: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827E7FE0
+name = "ExtraPlayersSessionStore_827E7FE0"
+registers = ["r8", "r9", "r31"]
+jump_address_on_true = 0x827E7FE4
+
+# 827EAC44 stwx r22,r10,r24: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827EAC44
+name = "ExtraPlayersSessionStore_827EAC44"
+registers = ["r22", "r10", "r24"]
+jump_address_on_true = 0x827EAC48
+
+# 827EAC68 stwx r29,r5,r24: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827EAC68
+name = "ExtraPlayersSessionStore_827EAC68"
+registers = ["r29", "r5", "r24"]
+jump_address_on_true = 0x827EAC6C
+
+# 827EACA0 stwx r29,r10,r24: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827EACA0
+name = "ExtraPlayersSessionStore_827EACA0"
+registers = ["r29", "r10", "r24"]
+jump_address_on_true = 0x827EACA4
+
+# 827EACC4 stwx r22,r5,r24: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827EACC4
+name = "ExtraPlayersSessionStore_827EACC4"
+registers = ["r22", "r5", "r24"]
+jump_address_on_true = 0x827EACC8
+
+# 827E6818 stwx r30,r8,r10: table +68.
+[[midasm_hook]]
+address = 0x827E6818
+name = "ExtraPlayersSessionStore_827E6818"
+registers = ["r30", "r8", "r10"]
+jump_address_on_true = 0x827E681C
+
+# 827E66B0 lwzx r26,r8,r31: table +184 (the session's characters).
+[[midasm_hook]]
+address = 0x827E66B0
+name = "ExtraPlayersSessionLoad_827E66B0"
+registers = ["r26", "r8", "r31"]
+jump_address_on_true = 0x827E66B4
+
+# 827E6B1C lwzx r23,r8,r31: table +184 (the session's characters).
+[[midasm_hook]]
+address = 0x827E6B1C
+name = "ExtraPlayersSessionLoad_827E6B1C"
+registers = ["r23", "r8", "r31"]
+jump_address_on_true = 0x827E6B20
+
+# 827E70F8 lwzx r26,r8,r31: table +184 (the session's characters).
+[[midasm_hook]]
+address = 0x827E70F8
+name = "ExtraPlayersSessionLoad_827E70F8"
+registers = ["r26", "r8", "r31"]
+jump_address_on_true = 0x827E70FC
+
+# 827E8554 lwzx r5,r10,r31: table +184 (the session's characters).
+[[midasm_hook]]
+address = 0x827E8554
+name = "ExtraPlayersSessionLoad_827E8554"
+registers = ["r5", "r10", "r31"]
+jump_address_on_true = 0x827E8558
+
+# 827E8C18 lwzx r25,r9,r31: table +184 (the session's characters).
+[[midasm_hook]]
+address = 0x827E8C18
+name = "ExtraPlayersSessionLoad_827E8C18"
+registers = ["r25", "r9", "r31"]
+jump_address_on_true = 0x827E8C1C
+
+# 827E8C64 lwzx r5,r11,r31: table +184 (the session's characters).
+[[midasm_hook]]
+address = 0x827E8C64
+name = "ExtraPlayersSessionLoad_827E8C64"
+registers = ["r5", "r11", "r31"]
+jump_address_on_true = 0x827E8C68
+
+# 827EA690 lwzx r5,r11,r24: table +184 (the session's characters).
+[[midasm_hook]]
+address = 0x827EA690
+name = "ExtraPlayersSessionLoad_827EA690"
+registers = ["r5", "r11", "r24"]
+jump_address_on_true = 0x827EA694
+
+# 827E28B4 add r31,r11,r30: table +232 (the give's characters, sub_827E2768).
+[[midasm_hook]]
+address = 0x827E28B4
+name = "ExtraPlayersSessionAdd_827E28B4"
+registers = ["r31", "r30"]
+after_instruction = true
+
+# Layer 10 (2026-12-04): the spawn manager's per-player character table (manager + 4 * player, two wide) in
+# sub_827F38F8 (a player's new character; the old one goes to the unload list at +108) and sub_827F2E40 (a
+# player's character set), found by kit/insn_grep.py against this config. For player 3 the 'old character' was
+# the join matrix's first float at +12, put on the unload list; unloading it at the next story level change
+# broke the game (CoL #183, runs ssa3p_t3 / ssa3p_r6p3a). Loads: after, a player >= 3's hash from our slot;
+# stores: before, into our slot, the store skipped. Players 0/1 and other objects unchanged.
+
+# 827F3960 lwzx r11,r26,r30 (sub_827F38F8): player r29's character.
+[[midasm_hook]]
+address = 0x827F3960
+name = "ExtraPlayersHashLoad"
+registers = ["r11", "r26", "r30"]
+after_instruction = true
+
+# 827F3980 lwzx r11,r26,r30 (sub_827F38F8): player r29's character.
+[[midasm_hook]]
+address = 0x827F3980
+name = "ExtraPlayersHashLoad"
+registers = ["r11", "r26", "r30"]
+after_instruction = true
+
+# 827F3AE4 lwzx r4,r26,r30 (sub_827F38F8): player r29's character.
+[[midasm_hook]]
+address = 0x827F3AE4
+name = "ExtraPlayersHashLoad"
+registers = ["r4", "r26", "r30"]
+after_instruction = true
+
+# 827F3B30 lwzx r11,r26,r30 (sub_827F38F8): player r29's character.
+[[midasm_hook]]
+address = 0x827F3B30
+name = "ExtraPlayersHashLoad"
+registers = ["r11", "r26", "r30"]
+after_instruction = true
+
+# 827F3D10 lwzx r4,r26,r30 (sub_827F38F8): player r29's character.
+[[midasm_hook]]
+address = 0x827F3D10
+name = "ExtraPlayersHashLoad"
+registers = ["r4", "r26", "r30"]
+after_instruction = true
+
+# 827F3D5C lwzx r11,r26,r30 (sub_827F38F8): player r29's character.
+[[midasm_hook]]
+address = 0x827F3D5C
+name = "ExtraPlayersHashLoad"
+registers = ["r11", "r26", "r30"]
+after_instruction = true
+
+# 8276960C lwzx r30,r10,r3 (sub_827695A8, a hat taken off a Skylander r11): the hash its Skylander in the character
+# window is found by (sub_828F50B8). Players 3 and 4 have no place in the table read here (r3 the spawn manager, r10
+# 4 * player), so their old hats never came off that Skylander and piled up (SSA #68). Found by comparing it with
+# sub_8276DC08, which puts the hat on under the same key from the Skylander's own +348. Safe: only the key for the
+# search changes, players 1 and 2 stay as they are.
+[[midasm_hook]]
+address = 0x8276960C
+name = "ExtraPlayersHatOffHash"
+registers = ["r30", "r10", "r11"]
+after_instruction = true
+
+# 828F63F4 (sub_828F6260, a bought upgrade's look put on or taken off a Skylander's model in the character window): r28 is
+# the Skylander's control user, final here, and from here on the player the model and his record are found by. Player 4's
+# model is under his index 4, not his user 2 (ExtraPlayersWindowPlayer, extra_players_hook.cpp). Found by comparing it with
+# sub_828F7CC0, which makes the model. Safe: only the number for the search changes, and only with a fourth player allowed.
+[[midasm_hook]]
+address = 0x828F63F4
+name = "ExtraPlayersWindowPlayer"
+registers = ["r28"]
+
+# 827F3C18 stwx r31,r26,r30 (sub_827F38F8: the character cleared).
+[[midasm_hook]]
+address = 0x827F3C18
+name = "ExtraPlayersHashStore"
+registers = ["r31", "r26", "r30"]
+jump_address_on_true = 0x827F3C1C
+
+# 827F3EA0 stwx r31,r26,r30 (sub_827F38F8: the character cleared).
+[[midasm_hook]]
+address = 0x827F3EA0
+name = "ExtraPlayersHashStore"
+registers = ["r31", "r26", "r30"]
+jump_address_on_true = 0x827F3EA4
+
+# 827F3050 stwx r29,r11,r28 (sub_827F2E40: the player's character set).
+[[midasm_hook]]
+address = 0x827F3050
+name = "ExtraPlayersHashStore"
+registers = ["r29", "r11", "r28"]
+jump_address_on_true = 0x827F3054
+
+# The stats page (CoL #183, 2026-12-14): sub_826D3880 fills the page of the menu owner (sub_82204058() + 8800, the pad
+# that pressed Back; r16) and reads that player's character hash as spawn manager + 4 * owner (r28) for the 3D preview
+# (826D46FC lwzx r26,r3,r28, to sub_828F7CC0) and once more (826D4720 lwzx r31,r3,r28, to sub_828F34E0). Player 3's
+# read the join matrix at +12, so his preview stayed empty, and player 4's (pad 2) the companion's word at +8 (kit
+# routes ssa_stats_watch3 / ssa_stats_char / ssa_stats_owner; the page's opening path from a read watch on +8800).
+# After each load, ExtraPlayersOwnerHashRead gives player 4's pad his index and players 3+ the hash in our slot, as the
+# reads above; players 1 and 2 (owner 0/1) are left as they are.
+[[midasm_hook]]
+address = 0x826D46FC
+name = "ExtraPlayersOwnerHashRead"
+registers = ["r26", "r28", "r3"]
+after_instruction = true
+
+# 826D4720 lwzx r31,r3,r28: the same owner's hash, the second read (see above).
+[[midasm_hook]]
+address = 0x826D4720
+name = "ExtraPlayersOwnerHashRead"
+registers = ["r31", "r28", "r3"]
+after_instruction = true
+
+# 826D4718 bl sub_828F7CC0 (the 3D preview) and 826D4734 bl sub_828F34E0 (the preview's name, kept at +2284), both
+# with r4 = the menu owner (mr r4,r16): the game makes each player's preview at his join with his player INDEX
+# (sub_827E5078 calls sub_828F7CC0 with 3 and 4), so player 4's is under 4, but the page passes his pad 2, which
+# sub_828F7CC0 also takes for the companion's own preview (cmpwi r4,2). ExtraPlayersStatsOwnerIndex gives these two
+# calls his index 4 while he plays (kit runs ssa_stats_fix4, 2026-12-14: the page's preview empty with 2); every
+# other owner is its own index, so players 1 to 3 are unchanged.
+[[midasm_hook]]
+address = 0x826D4718
+name = "ExtraPlayersStatsOwnerIndex"
+registers = ["r4"]
+
+[[midasm_hook]]
+address = 0x826D4734
+name = "ExtraPlayersStatsOwnerIndex"
+registers = ["r4"]
+
+# Layer 11 (2026-12-04): the spawn manager's per-player 3x4 matrices at manager + 12 + 48 * player (room for
+# players 0 and 1). Player 3's were written at +156..+203 over players 0's and 1's names (route watch on +156:
+# sub_827F3080 queue a spawn, sub_827F38F8), and the decorated name built from those floats ran over the handle
+# at +264. After each add of manager + 48 * player (kit/insn_grep.py: rlwinm ...,4,0,27 after p + 2p), a player
+# 3..5's base goes to our block (ExtraPlayersMatrixBase); players 0/1 and other objects unchanged.
+
+# 827F3854 add r11,r11,r30 (sub_827F3378: the matrix after a spawn).
+[[midasm_hook]]
+address = 0x827F3854
+name = "ExtraPlayersMatrixBase"
+registers = ["r11", "r30"]
+after_instruction = true
+
+# 827F3210 add r11,r11,r25 (sub_827F3080: queue a spawn, the matrix stored).
+[[midasm_hook]]
+address = 0x827F3210
+name = "ExtraPlayersMatrixBase"
+registers = ["r11", "r25"]
+after_instruction = true
+
+# 827F32B8 add r10,r10,r25 (sub_827F3080: queue a spawn, the matrix stored).
+[[midasm_hook]]
+address = 0x827F32B8
+name = "ExtraPlayersMatrixBase"
+registers = ["r10", "r25"]
+after_instruction = true
+
+# 827F3C28 add r11,r11,r30 (sub_827F38F8: a player's new character).
+[[midasm_hook]]
+address = 0x827F3C28
+name = "ExtraPlayersMatrixBase"
+registers = ["r11", "r30"]
+after_instruction = true
+
+# 827F3DC0 add r31,r11,r30 (sub_827F38F8: a player's new character).
+[[midasm_hook]]
+address = 0x827F3DC0
+name = "ExtraPlayersMatrixBase"
+registers = ["r31", "r30"]
+after_instruction = true
+
+# 827F3EC0 add r11,r11,r30 (sub_827F38F8: a player's new character).
+[[midasm_hook]]
+address = 0x827F3EC0
+name = "ExtraPlayersMatrixBase"
+registers = ["r11", "r30"]
+after_instruction = true
+
+# 827F3FD0 add r11,r11,r30 (sub_827F38F8: the matrix read).
+[[midasm_hook]]
+address = 0x827F3FD0
+name = "ExtraPlayersMatrixBase"
+registers = ["r11", "r30"]
+after_instruction = true
+
+# Extra players 13: player 3's figure loaded from and saved to his own toy (the save's searches here, the
+# load's below). sub_8275AC68 is a character's figure save (called by its timer in
+# sub_8275D370). It looks for the character's player by searching the session's player -> pad table (session +40)
+# for the character's control user, two entries wide, then fetches that player's toy (sub_82645800, sub_826456D8). For
+# player 3 (control user 3) the search found nothing, the index fell back to 0 (player 1's toy), the serial check
+# failed and player 3's figure was never written (found 2026-12-04 with a write watch on a portal slot's state and two
+# kit runs where his figure file never changed). At each search's end ("mr r31,r25", index 0 for "not found") the
+# hook sets index 2 for user 3 and skips the mr; extra_players_hook.cpp's hooks on the two toy lookups return player
+# 3's given toy for index 2 (player 3's record in slot 0 for the call). Safe: only with extra_players on, player 3
+# given and the user exactly 3; otherwise the game's own "not found" (index 0) runs as before.
+# 8275AD00 mr r31,r25: the first search (before the toy's serial check) found no player.
+[[midasm_hook]]
+address = 0x8275AD00
+name = "ExtraPlayersSaveIndex_8275AD00"
+registers = ["r31"]
+jump_address_on_true = 0x8275AD04
+
+# 8275ADAC mr r31,r25: the second search (before the toy's save data) found no player.
+[[midasm_hook]]
+address = 0x8275ADAC
+name = "ExtraPlayersSaveIndex_8275ADAC"
+registers = ["r31"]
+jump_address_on_true = 0x8275ADB0
+
+# 8275B0EC mr r31,r25: the third search (before the write itself, sub_82649D58, which extra_players_hook.cpp
+# runs with player 3's toy for index 2) found no player.
+[[midasm_hook]]
+address = 0x8275B0EC
+name = "ExtraPlayersSaveIndex_8275B0EC"
+registers = ["r31"]
+jump_address_on_true = 0x8275B0F0
+
+# Extra players 13, the load: sub_8275B3B0 loads a character's figure data when the character is made (XP, gold,
+# upgrades, the toy's serial for the save's check) and finds the player the same way, five times (the toy's serial,
+# its save data, the write mark sub_82645620, twice the serial again). For player 3 it took player 1's toy: player 3
+# played with player 1's level and gold (2026-12-04, seen when only the save was mapped: Eruptor got Chop Chop's XP).
+# The same hook at each "not found": index 2 for user 3, the lookups give player 3's toy. Safe as the save's above.
+# 8275B448 mr r31,r25: the load's search before the toy's serial found no player.
+[[midasm_hook]]
+address = 0x8275B448
+name = "ExtraPlayersLoadIndex_8275B448"
+registers = ["r31"]
+jump_address_on_true = 0x8275B44C
+
+# 8275B504 mr r31,r25: the load's search before the toy's save data found no player.
+[[midasm_hook]]
+address = 0x8275B504
+name = "ExtraPlayersLoadIndex_8275B504"
+registers = ["r31"]
+jump_address_on_true = 0x8275B508
+
+# 8275BC94 mr r31,r25: the load's search before the write mark (sub_82645620) found no player.
+[[midasm_hook]]
+address = 0x8275BC94
+name = "ExtraPlayersLoadIndex_8275BC94"
+registers = ["r31"]
+jump_address_on_true = 0x8275BC98
+
+# 8275BD48 mr r31,r25: the load's search before the serial again found no player.
+[[midasm_hook]]
+address = 0x8275BD48
+name = "ExtraPlayersLoadIndex_8275BD48"
+registers = ["r31"]
+jump_address_on_true = 0x8275BD4C
+
+# 8275BE1C mr r31,r25: the load's search before the serial again found no player.
+[[midasm_hook]]
+address = 0x8275BE1C
+name = "ExtraPlayersLoadIndex_8275BE1C"
+registers = ["r31"]
+jump_address_on_true = 0x8275BE20
+
+# Extra players 13, the save object's other searches (2026-12-05): with the load's and the save's mapped, player 3 was
+# loaded from his own toy but still never saved: the save object's load step (sub_8275A8C8) searches twice more, never
+# finished for him, so its "loaded" flag (+204) stayed 0 and the save timer (sub_8275D370, one more search) never ran;
+# sub_8275BEC8 has one more (then the lookup sub_82649F30, hooked like the others). The same hook at each "not found";
+# the register is the one the search compared with the user and the fallback overwrites. Safe as the ones above.
+# 8275A960 mr r31,...: sub_8275A8C8 (the load step)'s search before the toy's serial found no player.
+# r29 (the load step's this, player 3's save object) is kept for his panel's gold and level.
+[[midasm_hook]]
+address = 0x8275A960
+name = "ExtraPlayersLoadIndex_8275A960"
+registers = ["r31", "r29"]
+jump_address_on_true = 0x8275A964
+
+# 8275AA0C mr r31,...: sub_8275A8C8 (the load step)'s search before the toy's save data found no player.
+[[midasm_hook]]
+address = 0x8275AA0C
+name = "ExtraPlayersLoadIndex_8275AA0C"
+registers = ["r31"]
+jump_address_on_true = 0x8275AA10
+
+# 8275D65C mr r30,...: sub_8275D370 (the save timer)'s search before the toy's save data found no player.
+[[midasm_hook]]
+address = 0x8275D65C
+name = "ExtraPlayersSaveIndex_8275D65C"
+registers = ["r30"]
+jump_address_on_true = 0x8275D660
+
+# 8275BF48 mr r29,...: sub_8275BEC8's search before sub_82649F30, a lookup like sub_82649D58 found no player.
+[[midasm_hook]]
+address = 0x8275BF48
+name = "ExtraPlayersSaveIndex_8275BF48"
+registers = ["r29"]
+jump_address_on_true = 0x8275BF4C
+
+# Extra players 13, one more search (code review 2026-12-05): sub_82766FF8 looks up the character's player the same
+# way (session +40, two entries, fallback "li r31,0") and then reads the toy's serial record (bytes 20-27, via
+# sub_82645800) into the character's stats: player 1's for player 3 until now. The same hook; every search of this
+# shape that feeds one of the five toy lookups is mapped now (sub_8225EBA0 / EC90 look for an empty player slot
+# instead, sub_827E2768 takes the player's number). Safe as the ones above.
+# 82767090 li r31,0: sub_82766FF8's search found no player.
+[[midasm_hook]]
+address = 0x82767090
+name = "ExtraPlayersLoadIndex_82767090"
+registers = ["r31"]
+jump_address_on_true = 0x82767094
+
+# Extra players 14. (player 3's line): 0x827EF020 is the first instruction after loc_827EF01C, the tail every path of
+# the line function sub_827EEA08 reaches (its early exits branch there too); f18 is the line's fade (0 up to the
+# player's +412 distance, 1 at +416, computed at 827EEBF8..827EEC18), which the tail hands to the shared line effects
+# at 0x82C4D8D4 by sub_82145DB0. The hook gives player 3's second pass the larger of both passes' fades, so the last
+# pass doesn't decide it for both pairs (code review 2026-12-05). It changes only f18, read by those two calls.
+[[midasm_hook]]
+address = 0x827EF020
+name = "ExtraPlayersLineFade"
+registers = ["f18"]
+
+# Extra players 16 (CoL #183, player 3 pauses): sub_826D8448, the HUD's input poll, loops over the pads (r24 = 0x82BC8DE8 +
+# 148 + 252 * pad, the pad's pressed buttons) and ends at base + 652, set by the addi at 0x826D89CC: pads 0 and 1.
+# Found by reading its loop (loc_826D8580 .. loc_826D89C0); each pad's player comes from sub_82821220(pad), which
+# skips a pad without one. The hook runs before the cmpw at 0x826D89D0 and raises the bound r10 by two pads while an
+# extra player is in, so pads 2 and 3 are polled for the pause and stats buttons too (player 3's pad 3; player 4's pad
+# 2 with Fourth player on); a pad with no player is skipped as before. The pad that presses becomes the menu's owner;
+# six readers take that as a player index, and extra_players_hook.cpp 16. (OwnerPadToIndex) gives them player 4's
+# index 4 for his pad 2 (code review 2026-12-09: index 2 is the companion's name, a scratch buffer).
+[[midasm_hook]]
+address = 0x826D89D0
+name = "ExtraPlayersPausePads"
+registers = ["r10"]
+
+# A menu listens to the player who opened it (menu_owner_hook.cpp has the whole story, CoL #183). When the box "More info"
+# on a Skylander's page is closed, its handlers sub_826A0B10 (MoreInfoMSG) and sub_82696528 (MoreInfoMSGP) set the mask
+# of the page below (+1324, the controllers sub_8267FEC0 reads) to r29 = 15, every controller, though the menu was
+# opened for one. 0x826A0D98 and 0x826966C4 are the compares after the li r29,15. Found by looking for every store to
+# +1324; the only other 15 is the message boxes' (sub_826C10B0), left alone. Safe: r29 only goes into those stores, and the
+# hook puts in the mask the game keeps from the menu's opening (+828 of sub_82204058()'s object).
+[[midasm_hook]]
+address = 0x826A0D98
+name = "MenuListenersHook"
+registers = ["r29"]
+
+[[midasm_hook]]
+address = 0x826966C4
+name = "MenuListenersHook"
+registers = ["r29"]
+
+# Extra players 17 (CoL #183): the key lock lux::SpyroKeyReactor's update sub_82730B18 loops 'for r28 < 2' over the
+# player indices looking for one in range who carries its key (0x82730E2C addi r28,r28,1 / 0x82730E30 cmpwi cr6,r28,2 /
+# blt back to 0x82730B4C). Runs before the cmpwi: with extra players in the world, the index goes on to each one's
+# control user in turn (player 4's 2, player 3's 3; NextExtraIndex) and the loop runs once more for each; the game's
+# compare ends it after that. Without one the hook does nothing (sub_82821220 looks players up by control user, so an
+# index nobody has finds nobody). Found by reading the reactor (2026-12-05).
+[[midasm_hook]]
+address = 0x82730E30
+name = "ExtraPlayersKeyLock"
+registers = ["r28"]
+jump_address_on_true = 0x82730B4C
+
+# Extra players 16 (CoL #183, code review 2026-12-05): before Back opens the stats, sub_826D8448 checks that no player
+# is busy (loc_826D8828: sub_82821220(r31) for r31 < 2, the player's +400 component type against five hashes;
+# 0x826D88F4 addi r31,r31,1 / 0x826D88F8 cmpwi cr6,r31,2 / blt back to 0x826D8828). Runs before the cmpwi: with
+# extra players in, the index goes on to each one's control user (NextExtraIndex: player 4's 2, player 3's 3) and the
+# loop runs once more for each, so their busy state counts like players 1 and 2's.
+# r31 is set again before it is read after the loop. Found by the code review, checked in the recompiled loop.
+[[midasm_hook]]
+address = 0x826D88F8
+name = "ExtraPlayersBusyCheck"
+registers = ["r31"]
+jump_address_on_true = 0x826D8828
+
+# Extra players 19 (CoL #183, 2026-12-05): the co-op leash. The move code sub_826EC840 holds the mover towards "the
+# other player", player(0) or player(1) for player 0 (0x826ED04C li r4,0, then 0x826ED058 bl sub_82821220), past the
+# ground distance at 0x82C4DAA8 + 380; player 3 was held towards player 1, but nobody towards player 3. Before
+# 0x826ED054 (addi r3,r1,296): with an extra player in, r4 becomes the user index of the farthest other player (0, 1, 3
+# or player 4's 2), so the game's own lookup and pull hold everyone together (extra_players_hook.cpp 19.). r17 is the
+# mover (read at
+# 0x826ED098 cmplw r11,r17 and 0x826ED14C lwz r11,12(r17)). Players 1 and 2 alone: r4 stays 0, the game's own way.
+# Found 2026-12-05 by a read watch on player 2's x (kit run ssa_limit4: only sub_826EC840 read it, and only while he
+# was the other player); kit run ssa_hold3 then held player 1 24.9 from player 3. Only a player moving is changed.
+[[midasm_hook]]
+address = 0x826ED054
+name = "ExtraPlayersLeashOther"
+registers = ["r4", "r17"]
+
+# Extra players 19b (owner 2026-12-09, kit run ssa_cam_p3walk): the co-op leash around the group's middle. The camera
+# aims at the mean of all players from a fixed distance, and the leash above let player 3 or 4 stand past the screen's
+# edge while players 1 and 2 stood together. The move code sub_826EC840 loads the mover's ground position into f31/f30
+# (0x826ED158/0x826ED15C) and the other player's into f29/f28 (0x826ED160/0x826ED164), and uses the other's only as
+# mover - other: the distance tested against the leash (0x82C4DAA8 + 380/384) and the pull's direction. Before
+# 0x826ED168 (bl 0x82146918; no branch in the function goes to it): with three or more players, f29/f28 become the
+# mover's mirror through the group's middle, so the game's own test holds each player within half the leash of the
+# camera's aim, as it does with two (extra_players_hook.cpp 19b.). Two players: the hook returns, nothing changes.
+[[midasm_hook]]
+address = 0x826ED168
+name = "ExtraPlayersLeashCentre"
+registers = ["r17", "f28", "f29", "f30", "f31"]
+
+# Extra players 23 (SSARecomp #62, kit matrix run 6 2026-12-09): elemental gates. The gate's update sub_82754D20 asks
+# players 0 and 1 only, one block of code each (sub_82821220 li r4,0 / li r4,1): r27 = one of them has the gate's element
+# (+764 through the table 0x82AA5A38 against the gate's +40), f29 = the nearer one's ground distance. 0x82754F6C is where
+# player 2's block (from 0x82754E60) ends on every path; there the hook sends the game through that block again, once per
+# extra player who plays, with index 1 read as his control user (the remap of sub_82821220, part 14). Found by reading
+# the gate's vtable (slot 2) and the functions that read +764. Since 2026-12-24 at this place: the hook before it, at
+# 0x82754F70, took the gate's position from the stack, where only player 1's and 2's blocks put it, and with both of
+# their figures off the portal the gate stayed shut. Safe: the block sets every register it uses but the ones that carry
+# the gate and the result (r26, r27, r29, r30, f29); with no extra player nothing changes.
+[[midasm_hook]]
+address = 0x82754F6C
+name = "ExtraPlayersElementGate"
+registers = ["r27", "f29"]
+jump_address_on_true = 0x82754E60
+
+# Extra players 24 (CoL #183, kit 2026-12-09): a talk's buttons. The talk box's update sub_826C1930 takes the held
+# (+144) and pressed (+148) buttons of pads 0 and 1 only (r11 = 0x82BC8DE8, 252 bytes a pad) into r25 / r24, so player
+# 3 couldn't speed a talk up by holding A as players 1 and 2 can. Runs before 0x826C1B28 (lfs f26,136(r26), after both
+# pads are read; not a branch target): with player 3 in, his pad joins r25 (and r24 when the talk's +63 lets presses
+# count), unless the talk leaves pad 0 or pad 1 out (+65 / +66). Found with a read watch on pad 2's held buttons while
+# pad 2 held A in a talk.
+[[midasm_hook]]
+address = 0x826C1B28
+name = "ExtraPlayersTalkButtons"
+registers = ["r24", "r25", "r31"]
+
+# Extra players 25 (CoL #183, 2026-12-09): pickups fly to player 3. sub_82736280 picks the player a pickup (gold,
+# food) flies to: the nearest one within its radius, over sub_82821220(r30) for r30 = 0 and 1 (the control users of
+# players 1 and 2). Before 0x827363C0 (cmpwi cr6,r30,2) r30 goes on to the next extra player's control user (player
+# 4's 2, then player 3's 3, each only while he plays and isn't resting), and the loop's top 0x827362D0 runs once more
+# for each; past the last one the game's own compare ends it. Found by reading
+# the loot class's call tree (vtable 0x820B07C0; debug tool class_player_lookups.py). Safe: the lookup, the distance
+# test and the handle copy are the game's own; with no player 3 (or one resting) nothing changes.
+[[midasm_hook]]
+address = 0x827363C0
+name = "ExtraPlayersPickupTarget"
+registers = ["r30"]
+jump_address_on_true = 0x827362D0
+
+# Extra players 28 (CoL #183, 2026-12-09): player 3's game-HUD panel shows his gold. The HUD update sub_826D4788 stores
+# panel 0's gold at 0x826D5248 (stw r3,1096(r31)) from the player's +300 property bag; for our second HUD (player 3's
+# panel) that bag isn't his save object and reads 0 (kit runs with a TEMP DIAG, 2026-12-09). The hook puts in the gold
+# of his save object (what the lib panel shows), for the second HUD only; the code also clears that HUD's +1066 latch
+# when his gold changes. Safe: r3 feeds only that panel's gold field; the game's own HUD is untouched.
+[[midasm_hook]]
+address = 0x826D5248
+name = "ExtraPlayersSecondHudGold"
+registers = ["r3", "r31"]
+
+# Extra players 28b (code review 2026-12-09): the same for player 4's panel on the second HUD (panel 1). The HUD update
+# stores panel 1's gold at loc_826D55E4 (stw r3,1100(r31); its found and missing-stat paths join there, as at 0x826D5248
+# for panel 0) and latches it with +1067 (lbz r10,1067(r31) before the block, stb r18,1067(r31) after the text). The
+# hook puts in the gold of player 4's save object, for the second HUD only; the code clears its +1067 latch when his
+# gold changes. Safe: r3 feeds only that panel's gold field; the game's own HUD is untouched.
+[[midasm_hook]]
+address = 0x826D55E4
+name = "ExtraPlayersSecondHudGoldFour"
+registers = ["r3", "r31"]
+
+# Extra players 31 (CoL #183, 2026-12-10): player 3 comes with the level, without his summon screen. The game spawns
+# its players at a level's start in sub_8281EEA8 (one caller, sub_8281F150), each with sub_827F3080(spawn manager,
+# number, matrix, 1, 1), which spawns at once; the only other caller, sub_827F38F8 (a figure put on mid-level), passes
+# 0 and queues the summon. Usually (sub_828084C0 false: the hub and the story levels in the kit runs) a loop over
+# r31 = 0..1 at one place (loc_8281F0F8); with sub_828084C0 true (the level manager 0x82CA3700's +20 at BD608A50, or
+# the main menu) a loop at spread places (loc_8281F030), or player 1 alone when [0x82C5E2E4] > 1. Player 3 came back
+# later through our after-load give, queued with (0, 0) like a figure put on mid-level: his summon screen on every
+# load. Before the one-place loop's cmpwi cr6,r31,2 (0x8281F128, after its addi; not a branch target) r31 goes on to
+# player 3's number (3), then player 4's (4), each only while he has a figure, isn't resting and isn't in the world yet,
+# and the loop's top runs once more for each; past the last one the game's own compare ends it. Never in the main menu
+# or an arena (the hook checks the level hash the loop's own front-end test reads; a player 3 spawn in the main menu
+# crashed in SSA #60). The spread loop is left alone (code review 2026-12-10: its body makes r31 a sideways offset, so
+# 3 and 4 would stand well past player 2). Kit runs 2026-12-10: levelstart (TEMP), ls5 and lsreg3: hub loads, Shattered
+# Island and Oilspill Island's starts, player 3 in the world with the level, no summon screen, no after-load give.
+# Safe: the spawn call is the game's own, on its own path; a number without a character is the game's own case (its
+# player 2 in a one-player game takes the same call). Where he isn't spawned so (the spread and player-1-alone paths),
+# the after-load give still brings him, as before. r1 is only read: the place's matrix of the pass before lies at r1+160
+# (part 48, so that he can be put back when the opening scene lets him sink).
+[[midasm_hook]]
+address = 0x8281F128
+name = "ExtraPlayersLevelStartOnePlace"
+registers = ["r1", "r31"]
+jump_address_on_true = 0x8281F0F8
+
+# Extra players 32 (CoL #183, 2026-12-14): spinners (turned with the right stick) take players 3 and 4 too.
+# lux::Spinner (vtable 0x820ADA8C) looks at the players only in two loops over sub_82821220(counter), counter 0 and 1:
+# sub_828E7688 (r29, top 0x828E77A8, cmpwi cr6,r29,2 at 0x828E78CC) and sub_828E9A20 (r28, top 0x828E9A7C, cmpwi
+# cr6,r28,2 at 0x828E9C40). Before each compare (after the loop's addi, not a branch target) a counter of 2 goes on to
+# the next extra player's control user and the loop's top runs once more for him; past the last one the game's own
+# compare ends it (as part 25). Found by reading the class's call tree (debug tool class_player_lookups.py). Safe: the
+# counters serve both loops only as the lookup's argument; each pass finds or makes that player's own record
+# (sub_828E6DD0) and reads his own controller; with no extra player (or one resting) nothing changes.
+[[midasm_hook]]
+address = 0x828E78CC
+name = "ExtraPlayersSpinnerPlayerA"
+registers = ["r29"]
+jump_address_on_true = 0x828E77A8
+
+[[midasm_hook]]
+address = 0x828E9C40
+name = "ExtraPlayersSpinnerPlayerB"
+registers = ["r28"]
+jump_address_on_true = 0x828E9A7C
+
+# Extra players 33 (CoL #183, 2026-12-14): a rumble for every player reaches players 3 and 4 too.
+# lux::SpyroControllerRumble's sub_82924C00 (vtable slot 6), with its byte +80 set, rumbles sub_82821220(r31) for
+# r31 = 0 and 1 (loop top 0x82924C20, cmpwi cr6,r31,2 at 0x82924C84 after loc_82924C80's addi, not a branch target).
+# Before the compare r31 goes on to the next extra player's control user (as part 25). Found with the debug tool
+# two_player_loops.py. Safe: r31 serves only as the lookup's argument and the function returns after the loop; the
+# rumble (sub_8281F808) goes through that player's own pad object; with no extra player nothing changes.
+[[midasm_hook]]
+address = 0x82924C84
+name = "ExtraPlayersRumbleAll"
+registers = ["r31"]
+jump_address_on_true = 0x82924C20
+
+# Extra players 34 (CoL #183, LogicalMarcochip 2026-12-07: player 3 can't use turrets): lux::SpyroReadyAimFire (vtable
+# 0x820AEF90; its name sits right after the turret parts' names Turret_body.* / Turret_weapon.* at 0x820AEE38..) sends
+# each player's handle to its list of objects in one loop over sub_82821220(r30), r30 = 0 and 1 (slot 2, sub_82773478:
+# top 0x827734C0, addi r30 at 0x827736F4, cmpwi cr6,r30,2 at 0x827736F8, not a branch target). Before the compare a
+# counter of 2 goes on to the next extra player's control user and the loop's top runs once more for him (as parts 25
+# and 32). Found with the debug tool two_player_loops.py and the class list (runs/p3_lookup_loops_class.txt). Safe: r30
+# is only the argument of the player lookup sub_82821220 and of sub_8276FEE8, which uses it only for the same lookup
+# (a distance check against the object's +28/+32); with no extra player (or one resting) nothing changes.
+[[midasm_hook]]
+address = 0x827736F8
+name = "ExtraPlayersReadyAimFire"
+registers = ["r30"]
+jump_address_on_true = 0x827734C0
+
+# Extra players 36 (CoL #183, Toadbros2000 2026-12-15: the pods that swell and push Skylanders back ignore players 3 and
+# 4): lux::Spore (vtable 0x820ADB24, SporePod_Template1_* in Level_026). sub_8297D5D8 lists the players once a frame in
+# one loop over sub_82821220(r30), r30 = 0 and 1 (top 0x8297D600, addi r30 at 0x8297D738, cmpwi cr6,r30,2 at 0x8297D73C,
+# not a branch target: the loop's inner branches go to 0x8297D738), calls every pod's update with the list and empties it.
+# Before the compare a counter of 2 goes on to the next extra player's control user and the loop's top runs once more for
+# him (as parts 25, 32 and 34). Found by the class's name in the level's data and two_player_loops.py. Safe: r30 is only
+# the lookup's argument and set anew right after the loop; the list takes any number of entries (a linked list, emptied
+# entry by entry); with no extra player (or one resting) nothing changes.
+[[midasm_hook]]
+address = 0x8297D73C
+name = "ExtraPlayersSporePods"
+registers = ["r30"]
+jump_address_on_true = 0x8297D600
+
+# Extra players 37 (CoL #183, 2026-12-15): more objects whose loops took players 1 and 2 only. Each entry sits on the
+# compare "cmpwi cr6,<counter>,2" of a loop over the player lookup sub_82821220(counter), after the loop's addi (the
+# label is on the addi, so the compare is not a branch target), and goes back to the loop's top for the next extra
+# player's control user (as parts 25, 32, 34 and 36). In order: lux::SpyroEyeDoor sub_827576D0 (wakes when a player is near);
+# lux::AIScriptedBrain sub_828C15B8 (an enemy's routine ends when a player comes near); lux::SpyroTracking sub_82720370
+# (two loops); lux::SpyroPlayerTracker sub_82921658; lux::PlayerInvincibleTrigger sub_827901E8 (clears), sub_827902A8
+# (sets) and sub_82790660 (clears) player flag +424 bit 0x10; lux::SpyroBird sub_82785400 (three loops). Found with the
+# debug tool two_player_loops.py and read one by one. Safe: the counter is only the lookup's argument and set anew before
+# its next use; with no extra player (or one resting) nothing changes.
+[[midasm_hook]]
+address = 0x827577BC
+name = "ExtraPlayersEyeDoor"
+registers = ["r31"]
+jump_address_on_true = 0x82757700
+
+[[midasm_hook]]
+address = 0x828C1788
+name = "ExtraPlayersScriptedBrain"
+registers = ["r29"]
+jump_address_on_true = 0x828C1704
+
+[[midasm_hook]]
+address = 0x827204EC
+name = "ExtraPlayersTracking"
+registers = ["r29"]
+jump_address_on_true = 0x82720474
+
+[[midasm_hook]]
+address = 0x8272075C
+name = "ExtraPlayersTracking"
+registers = ["r29"]
+jump_address_on_true = 0x827206E4
+
+[[midasm_hook]]
+address = 0x8292183C
+name = "ExtraPlayersPlayerTracker"
+registers = ["r26"]
+jump_address_on_true = 0x82921688
+
+[[midasm_hook]]
+address = 0x82790288
+name = "ExtraPlayersInvincible"
+registers = ["r31"]
+jump_address_on_true = 0x827901FC
+
+[[midasm_hook]]
+address = 0x82790348
+name = "ExtraPlayersInvincible"
+registers = ["r31"]
+jump_address_on_true = 0x827902BC
+
+[[midasm_hook]]
+address = 0x82790740
+name = "ExtraPlayersInvincible"
+registers = ["r31"]
+jump_address_on_true = 0x827906B4
+
+[[midasm_hook]]
+address = 0x82785528
+name = "ExtraPlayersBird"
+registers = ["r28"]
+jump_address_on_true = 0x82785448
+
+[[midasm_hook]]
+address = 0x827857C8
+name = "ExtraPlayersBird"
+registers = ["r28"]
+jump_address_on_true = 0x827856F8
+
+[[midasm_hook]]
+address = 0x8278592C
+name = "ExtraPlayersBird"
+registers = ["r28"]
+jump_address_on_true = 0x8278585C
+
+# Extra players 38 (CoL #183, 2026-12-16): five more kinds of loops that took players 1 and 2 only, hooked on their
+# compare as part 37. In order: sub_82825CA0 (the time since anyone played: any stick or button of a player sets it back
+# to 0); lux::SplineFollowPlayerObj sub_827D8B68 (goes along its path to the nearest player); lux::MagicItemAnvil
+# sub_828AE510 (the jolt for players near an anvil that lands); lux::SpyroShark sub_82788F20 (a value on every player
+# while it has one in its mouth, set in one event and taken back in another: two loops, always both);
+# lux::SpyroTrainPassenger sub_8299CAA0 (hides the players when the ride starts) and sub_8299BDC0 (shows them at its
+# end), also always both. Left as it is: the ride's count of its riders (0x8299BE8C), which the game compares with 2.
+# Safe: the counter is only the lookup's argument and set anew (or never read) after the loop, and no loop walks a second
+# array beside it (loop_side_walks.py; the potion and the lightning item do, with places for two players).
+[[midasm_hook]]
+address = 0x82825E50
+name = "ExtraPlayersIdleTimer"
+registers = ["r29"]
+jump_address_on_true = 0x82825D18
+
+[[midasm_hook]]
+address = 0x827D8C2C
+name = "ExtraPlayersSplineFollow"
+registers = ["r29"]
+jump_address_on_true = 0x827D8BD4
+
+[[midasm_hook]]
+address = 0x828AE7A4
+name = "ExtraPlayersAnvilJolt"
+registers = ["r30"]
+jump_address_on_true = 0x828AE700
+
+[[midasm_hook]]
+address = 0x82789270
+name = "ExtraPlayersSharkHold"
+registers = ["r31"]
+jump_address_on_true = 0x82789238
+
+[[midasm_hook]]
+address = 0x82789420
+name = "ExtraPlayersSharkHold"
+registers = ["r30"]
+jump_address_on_true = 0x827893E8
+
+[[midasm_hook]]
+address = 0x8299CB58
+name = "ExtraPlayersTrainHide"
+registers = ["r29"]
+jump_address_on_true = 0x8299CAF4
+
+[[midasm_hook]]
+address = 0x8299BF80
+name = "ExtraPlayersTrainHide"
+registers = ["r29"]
+jump_address_on_true = 0x8299BEDC
+
+# Extra players 39 (CoL #183, 2026-12-16): the healing item, lux::MagicItemRegeneration. Its update sub_8298CA28 adds +116
+# to the health of player 1 and then of player 2 every +112 seconds, one block of code for each (0x8298CFB4 and
+# 0x8298D0D8, each with its own sub_82821220 lookups: health +688 by sub_82826C20, which keeps it between 0 and the
+# maximum, and the number over the head); players 3 and 4 got nothing. 0x8298D1FC is where both blocks end and the timer
+# is set back to 0. There the hook sends the game through player 2's block again, once per extra player who plays and
+# isn't resting, with index 1 read as his control user (the remap of sub_82821220, part 14). Safe: the block sets every
+# register it uses but r29 (the item) and r30 (the constants), which stay; with no extra player nothing changes.
+[[midasm_hook]]
+address = 0x8298D1FC
+name = "ExtraPlayersHealingItem"
+registers = ["r29"]
+jump_address_on_true = 0x8298D0D8
+
+# Extra players 42 (2026-12-24): the lock puzzle. lux::SpyroLockPuzzle's sub_827447F8 puts players 0 and 1 into their idle
+# state and holds them while the camera is on the lock, and lets them go at its end (the same loop, called with 1 and
+# 0); players 3 and 4 ran on. sub_8273C808 finds who turns the lock when nobody is noted as the one who started it: the
+# first of players 0 and 1. Both hooked on their compare as part 25. Found with two_player_loops.py and the class's vtable.
+# Safe: the counter is only the lookup's argument and never read after the loop, no second array is walked beside it,
+# and the hold always comes with its release; with no extra player nothing changes.
+[[midasm_hook]]
+address = 0x827448E8
+name = "ExtraPlayersLockHold"
+registers = ["r30"]
+jump_address_on_true = 0x82744814
+
+[[midasm_hook]]
+address = 0x8273C8A4
+name = "ExtraPlayersLockTurner"
+registers = ["r31"]
+jump_address_on_true = 0x8273C878
+
+# Extra players 43 (2026-12-24): teleporters that take every player (byte +164 of lux::TeleportTrigger and
+# lux::SpyroTeleportTrigger) left players 3 and 4 behind. sub_829491E0 lists the players to be stopped and faded (r30,
+# compare 0x82949334), sub_8297BD90 puts them at the target (r28, compare 0x8297BF34, after the loop's addi). Both
+# loops go on with the extra players as part 25; the second hook also writes the place for the next pass to r1+88..96,
+# where the loop reads it (its own step would put them 3 and 4.5 to the side). Found with two_player_loops.py and the two
+# classes' vtables (slot 6). Safe: the counters are only the lookup's argument and not read after the loops, the list is
+# a linked one of any length, and the target's matrix at r1+208..255 is written once before the loop and only read
+# after; with no extra player nothing changes.
+[[midasm_hook]]
+address = 0x82949334
+name = "ExtraPlayersTeleportList"
+registers = ["r30"]
+jump_address_on_true = 0x829492CC
+
+[[midasm_hook]]
+address = 0x8297BF34
+name = "ExtraPlayersTeleportPlace"
+registers = ["r1", "r28"]
+jump_address_on_true = 0x8297BE2C
+
+# Extra players 44 (2026-12-24): what the game gives to every player reached players 1 and 2 only. In order:
+# lux::SpyroCollectionPickupItem's sub_8276C700 (a find of the kind 0x1E9C73DC: gold for each player's figure),
+# lux::LevelTrigger's sub_8276D5A0 (the mission's bit in each figure's data at a level's end) and
+# lux::SpyroPlayerDataHandler's sub_8276DFD8 (the element's number of the other players' figures when a new one comes).
+# Hooked on their compare as part 25. Found with two_player_loops.py and the classes' vtables. Safe: the counter is only
+# the lookup's argument and set anew after the loop, no loop walks an array with places for two, and each pass writes
+# through that player's own figure handle (+300); with no extra player nothing changes.
+[[midasm_hook]]
+address = 0x8276C920
+name = "ExtraPlayersFindForAll"
+registers = ["r26"]
+jump_address_on_true = 0x8276C7B4
+
+[[midasm_hook]]
+address = 0x8276D7E4
+name = "ExtraPlayersMissionDone"
+registers = ["r29"]
+jump_address_on_true = 0x8276D60C
+
+[[midasm_hook]]
+address = 0x8276E390
+name = "ExtraPlayersCollectionCount"
+registers = ["r31"]
+jump_address_on_true = 0x8276E330
+
+# Extra players 45 (2026-12-24): cutscenes and finds. sub_828087B0 sends players 0 and 1 to their idle state (cutscenes,
+# close-ups, talks); lux::CinemaTrigger's sub_827C6EE0 takes their speed at the start; sub_827C4DE8 makes them
+# invulnerable (+424 bit 0x10) and sub_827C3338 / sub_827C4748 end that; the finds held up to the camera do the same in
+# sub_8273A920 and sub_827395F8. Players 3 and 4 ran, attacked and could be hurt meanwhile. All hooked on their compare
+# as part 25, the bit's setting and its clearing always both. Found with two_player_loops.py and the classes' vtables.
+# Safe: the counter is only the lookup's argument and not read after the loop, no second array is walked beside it;
+# with no extra player nothing changes.
+[[midasm_hook]]
+address = 0x82808948
+name = "ExtraPlayersSceneIdle"
+registers = ["r21"]
+jump_address_on_true = 0x828087FC
+
+[[midasm_hook]]
+address = 0x827C7380
+name = "ExtraPlayersSceneStop"
+registers = ["r28"]
+jump_address_on_true = 0x827C731C
+
+[[midasm_hook]]
+address = 0x827C6D2C
+name = "ExtraPlayersSceneSafe"
+registers = ["r31"]
+jump_address_on_true = 0x827C6CF4
+
+[[midasm_hook]]
+address = 0x827C3FB8
+name = "ExtraPlayersSceneSafe"
+registers = ["r31"]
+jump_address_on_true = 0x827C3F2C
+
+[[midasm_hook]]
+address = 0x827C4D1C
+name = "ExtraPlayersSceneSafe"
+registers = ["r31"]
+jump_address_on_true = 0x827C4CE4
+
+[[midasm_hook]]
+address = 0x8273ACB0
+name = "ExtraPlayersSceneSafe"
+registers = ["r31"]
+jump_address_on_true = 0x8273AC48
+
+[[midasm_hook]]
+address = 0x82739B78
+name = "ExtraPlayersSceneSafe"
+registers = ["r30"]
+jump_address_on_true = 0x82739B10
+
+# Extra players 46 (2026-12-24): things moved with the stick. lux::SpyroHatBox (sub_828D3800), lux::SpyroFlag
+# (sub_8299DBF0) and lux::SpyroWaggleActivator (sub_82986418, sub_82987180) add up the sticks of players 1 and 2 in f31,
+# one block of code each. Each address is the label where player 2's block ends on every path; the hook sends the game
+# through that block again per extra player, with index 1 read as his control user (as parts 23 and 39). Found by reading
+# the callers of sub_82821220 with a fixed index. Safe: the blocks add to f31 (the hat box also to f28..f30 and to +660, which
+# decides who gets the hat: put right after the last pass) and set every other register they use; the waggle's one memory of the last stick (+352 / +356) is kept
+# apart per extra player; with no extra player nothing changes.
+[[midasm_hook]]
+address = 0x828D3A50
+name = "ExtraPlayersHatBoxPush"
+registers = ["r31", "f28", "f29", "f30", "f31"]
+jump_address_on_true = 0x828D3998
+
+# Who opens the hat box (sub_828D4330, START_HATBOX_MODE): 0x828D4560 is where player 2's block (from 0x828D44D8) ends on every
+# path. With nobody noted at +652 the block runs again per extra player and notes the one who came; without that player 3
+# or 4 alone couldn't open it. Safe: the block keeps r28, r29 and r31 and sets what else it uses, and r11 is loaded anew
+# right after.
+[[midasm_hook]]
+address = 0x828D4560
+name = "ExtraPlayersHatBoxOpener"
+registers = ["r31"]
+jump_address_on_true = 0x828D44D8
+
+[[midasm_hook]]
+address = 0x8299DE1C
+name = "ExtraPlayersStickPush"
+registers = ["f31"]
+jump_address_on_true = 0x8299DD80
+
+[[midasm_hook]]
+address = 0x829865C8
+name = "ExtraPlayersWagglePush"
+registers = ["r31", "f31"]
+jump_address_on_true = 0x82986514
+
+[[midasm_hook]]
+address = 0x829874BC
+name = "ExtraPlayersWagglePush"
+registers = ["r31", "f31"]
+jump_address_on_true = 0x82987408
+
+# Who stands in front of a waggle (sub_82986D40, the lightning pylons of Level_026) and a flag (sub_8299D668): each notes
+# player 1 and player 2 and starts only with one of them. 0x82987108 and 0x8299D7DC are where player 2's block for somebody
+# who comes ends on every path, 0x82986EA4 and 0x8299D924 the same for somebody who leaves; the block runs again per extra
+# player, so player 3 or 4 alone takes player 2's place while it is free, and leaves it. Found by reading the callers of
+# sub_82821220 with a fixed index. Safe: the blocks keep r28, r29 and r30, r31 is set anew before its next use, and the
+# places are handles whose counter the game's own code in the block keeps right.
+[[midasm_hook]]
+address = 0x82987108
+name = "ExtraPlayersWaggleComes"
+registers = ["r29"]
+jump_address_on_true = 0x8298707C
+
+[[midasm_hook]]
+address = 0x82986EA4
+name = "ExtraPlayersWaggleLeaves"
+registers = ["r29", "r30"]
+jump_address_on_true = 0x82986E28
+
+[[midasm_hook]]
+address = 0x8299D7DC
+name = "ExtraPlayersFlagComes"
+registers = ["r29"]
+jump_address_on_true = 0x8299D750
+
+[[midasm_hook]]
+address = 0x8299D924
+name = "ExtraPlayersFlagLeaves"
+registers = ["r29", "r30"]
+jump_address_on_true = 0x8299D8A8
+
+# Extra players 47 (CoL #183, 2026-12-24): Persephone's upgrade scene moved and zapped player 2 when player 3 or 4 bought
+# the upgrade. The buy (sub_826D32B0) keeps the buyer's control user at 0x82C56E38 and starts the hub's scene with the
+# actor "Player2" for everybody but player 1. In lux::CinemaTrigger's sub_827C4DE8, 0x827C5C78 is where the player's
+# index for the actor lies in r26 (0 "Player", 1 "Player2"), before the lookup; for the length of such a buy index 1
+# becomes the buyer's. Found by reading who writes and compares the menu owner (+8800) and the actor names' hashes. Safe:
+# only r26 changes, to a control user the lookup knows, and only while the buyer is an extra player who plays (-1
+# otherwise); with no extra player nothing changes.
+[[midasm_hook]]
+address = 0x827C5C78
+name = "ExtraPlayersUpgradeActor"
+registers = ["r26", "r24", "r30"]
+
+# Players 3 and 4 walk along in the game's scenes (2026-12-24; scene_players_hook.cpp has the whole story). In
+# lux::CinemaTrigger's sub_827C4DE8 the loop over a scene's actors ends each one at 0x827C6CA8 (lwz r11,184(r1), its counter)
+# and is through at 0x827C6CC8 (lbz r11,231(r23)). After a player's actor, and once at the end, the hook sends it back to
+# 0x827C5C78, the start of a player's actor, with an extra player's control user in r26. Found by reading the function.
+# Safe: the code from there makes everything anew (its handles at r1+232..412 are given back before 0x827C6CA8) and the
+# registers it reads besides are the loop's own constants, except r25 (the constants' address, loaded at 0x827C5C14, before
+# the way back; an actor who is no player overwrites it) and r24 and r30, which the hook puts back as the actor had
+# them; with no extra player the answer is always false.
+[[midasm_hook]]
+address = 0x827C6CA8
+name = "SceneActorDone"
+registers = ["r26", "r25", "r24", "r30"]
+jump_address_on_true = 0x827C5C78
+
+[[midasm_hook]]
+address = 0x827C6CC8
+name = "SceneActorsDone"
+registers = ["r26", "r25", "r24", "r30"]
+jump_address_on_true = 0x827C5C78
+
+# Extra players 22 (the owner, 2026-12-16): the combo text for players 3 and 4. An attack's state (sub_828BCB88, r31) with
+# its byte +565 set starts the text's animation on player 1's or player 2's panel, whichever's character r28 is (two
+# sub_82821220 lookups); for anybody else it starts none. 0x828BCEC8 is the compare right after that byte's load into r11
+# (0x828BCEC4 itself is a branch target). Safe: the hook only reads both registers and notes the player; the HUD's update
+# starts the animation on the second HUD.
+[[midasm_hook]]
+address = 0x828BCEC8
+name = "ExtraPlayersCombo"
+registers = ["r11", "r28"]
+
+# The per-frame memory's size (Core of Light #251, 2026-12-17; frame_memory_hook.cpp has the whole story). sub_8287DBC0
+# sets the engine up; `lis r4,64` at 0x8287DBE0 is the size of each of the two per-frame pools for sub_8262D780, and
+# 0x8287DBE4 the instruction after it. Nothing checks a pool's end, and the job lists lie right behind the second one.
+# Found by reading the running game at the crash's addresses. Safe: the size only goes to the allocation and to the
+# game's own question whether an address lies in a pool; the address space has several hundred MB free there.
+[[midasm_hook]]
+address = 0x8287DBE4
+name = "FrameMemorySizeHook"
+registers = ["r4"]
+
+# And what each frame took: sub_82631A20 (takes the other pool for the next frame) has the bytes of the last one in r8 and
+# writes them to 0x82BA8258 at 0x82631A70; 0x82631A74 is the branch after that. Safe: the hook only reads r8.
+[[midasm_hook]]
+address = 0x82631A74
+name = "FrameMemoryUsedHook"
+registers = ["r8"]
+
+# The question where to save (Core of Light #262, 2026-12-26; save_device_hook.cpp has the whole story). sub_82853428 asks for
+# the save device: 0x828534A8 stores state 1 ("asked") into the storage object in r31, a few instructions before the call that
+# marks its request at +860 as running. The main thread's look at it (sub_82853530, every frame) could fall in between, take
+# the old request's "done" for this one's and leave the game without a device, so without saves, for the session. Found by
+# reading every way the game's session code has to "Game progress will not be saved". Safe: the hook only writes the value
+# into the request that the call sets anyway, and the call always completes it.
+[[midasm_hook]]
+address = 0x828534A8
+name = "SaveDeviceAskedHook"
+registers = ["r31"]
+
+# The sign-in screen that never closes (2026-12-26, save_device_hook.cpp). When somebody signed in, sub_82805CC8 empties the
+# game's queue of system notices (loop at 0x82805F4C) and keeps of a "screen closed" in there only the pause byte +5268, not
+# the "sign-in screen is open" byte +5142, which the title waits for without an end. Found by reading the way from Start on
+# the second controller. 0x82805F64 is reached for a "screen open/closed" notice only, its value is in r11 already, r27 is
+# the session object. Safe: the hook does what the game's normal case for the same notice does (0x82805FDC, stb 0).
+[[midasm_hook]]
+address = 0x82805F64
+name = "SigninScreenOffHook"
+registers = ["r11", "r27"]
