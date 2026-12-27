@@ -4,6 +4,10 @@
 
 #pragma once
 
+#if defined(__ANDROID__)
+#include <sys/system_properties.h>
+#endif
+
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -201,6 +205,17 @@ class SsarecompApp : public rex::ReXApp {
     // slower than the emulated one at the same settings (Ayn Thor, 1120x704, 60 FPS cap, 2026-11-29). The measured
     // gain (38.7 against 26.3 FPS there) was at scale 1.
     SetDefaultIfUnset("native_x_renderer_resolution_scale", "1");
+    // Mesa Turnip without tiling (TU_DEBUG=sysmem): the scene's 3700 draws are mostly geometry, which the tiled mode
+    // sorts into its tiles first. Ayn Thor, 2026-12-27, limit 60: 30.1 -> 40.5 FPS at 1120x704, 42 -> 49 at 840x528,
+    // the same picture. Only on the chip it was measured on: an Adreno 840 lost half its frames with it (60 -> 30),
+    // and New Vulkan gains nothing.
+    if (rex::cvar::GetFlagByName("native_x_renderer") == "true") {
+      char soc[PROP_VALUE_MAX] = {};
+      __system_property_get("ro.soc.model", soc);
+      if (const std::string_view model = soc; model == "SM8550" || model == "QCS8550") {  // Snapdragon 8 Gen 2
+        SetDefaultIfUnset("vulkan_driver_debug", "sysmem");
+      }
+    }
 #endif
 #endif
     // Some of the game's text (e.g. the autosave warning dialog) is already resolved by the time
