@@ -172,7 +172,7 @@ is barely tested: on displays fixed at 120 Hz the extra frames aren't evenly spa
 
 Menu → Graphics → **Renderer** → *NativeX* draws the game's Direct3D calls natively with
 [NativeXRenderer](https://github.com/Panchovix/NativeXRenderer) instead of emulating the Xbox 360's GPU. On the Ayn
-Thor it reaches about 40 instead of 25 FPS with New Vulkan at the original 1120x704 scene (the first level's start, 60 FPS
+Thor it reaches about 44 FPS at the original 1120x704 scene, New Vulkan about 42 (the first level's start, 60 FPS
 limit). It is experimental: some scenes may still look wrong. Building it needs a NativeXRenderer checkout
 (`-DSSA_NATIVE_X_RENDERER_DIR`); without one the app builds without the option. What was fixed for this game and the
 measurements are in [docs/native-x-renderer-ssa.md](docs/native-x-renderer-ssa.md).
