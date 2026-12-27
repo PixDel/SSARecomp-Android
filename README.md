@@ -15,8 +15,8 @@
 > [!NOTE]
 > **Based on [SSARecomp](https://github.com/tsapZ/SSARecomp) by tsapZ**, the native recompilation of Skylanders:
 > Spyro's Adventure for **Windows and Linux**. Playing on a PC? Get it there, or all six games at once with his
-> [Skylanders: Core of Light](https://github.com/tsapZ/SkylandersCoreOfLight). This repository is an independent
-> Android port of it by PixDel; the recompilation, the portal and the menus are tsapZ's work and that of the
+> [Skylanders: Core of Light](https://github.com/tsapZ/SkylandersCoreOfLight). This repository is only its
+> Android version, by PixDel; the recompilation, the portal and the menus are tsapZ's work and that of the
 > projects it builds on ([Credits](#credits)). Problems of the Android version belong here, not in his repository.
 
 # Spyro's Adventure for Android
