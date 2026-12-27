@@ -95,10 +95,10 @@ Light. For developers, `tools/android/build.ps1 -Apk` still builds the stand-alo
   (Mali, Xclipse, PowerVR) aren't supported yet.
 - About 8 GB of free storage (the disc's files), plus the ISO itself while installing.
 - Tested on the **Ayn Thor** and the **Honor MagicPad 2**. Core of Light starts the game with the best picture
-  (the original 1120x704, the native renderer, 30 FPS); on the MagicPad 2 the emulated renderer reached a steady
+  (the original 1120x704, the NativeX renderer, 30 FPS); on the MagicPad 2 the emulated renderer reached a steady
   30 FPS only at 560x352, so lower the 3D picture size if your device can't keep up.
   On the Thor it plays well at the best picture, at 30 FPS, and depending on the scene even faster with the
-  limit raised (with the native renderer, 38.7 FPS at the original size with a 60 FPS limit).
+  limit raised (with NativeX, 38.7 FPS at the original size with a 60 FPS limit).
 
 ## How it plays
 
@@ -115,7 +115,7 @@ The menu is the PC version's, made for a handheld or tablet:
 
 - **Graphics**: no presets or internal resolution multiples (1x is what a phone GPU manages).
   Instead: **Frame rate** (30 or 60), **3D picture size** (the knob for the frame rate, see below),
-  **Native renderer**, **Frame generation**, **Graphics driver**, sharpening, texture filtering,
+  **Renderer** (Standard, New Vulkan, NativeX), **Frame generation**, **Graphics driver**, sharpening, texture filtering,
   glow, and **Menu size**.
 - **Menu size** (Normal, Large, Very large): how big the menus and their text are. *Large* is the
   default, for a 6" screen at 1080p.
@@ -135,7 +135,7 @@ rate limit 30, frame generation off), in the hub and the first chapter:
 | Performance, 560x352 | 30 FPS steady |
 | Balanced, 700x440 | about 28 FPS |
 | Sharp, 840x528 | about 25 FPS |
-| Original, 1120x704 (Xbox 360; Core of Light's first setting, with the native renderer) | about 20 FPS |
+| Original, 1120x704 (Xbox 360; Core of Light's first setting, with NativeX) | about 20 FPS |
 
 Other devices: please send yours ([Performance report](../../issues/new/choose)).
 
@@ -168,9 +168,9 @@ Scaling's frame generation through [lsfg-vk](https://github.com/PancakeTAS/lsfg-
 (Steam), imported on the old stand-alone APK's setup screen; Core of Light can't import it yet. It
 is barely tested: on displays fixed at 120 Hz the extra frames aren't evenly spaced. Off by default.
 
-## Native renderer (experimental)
+## The renderer NativeX (experimental)
 
-Menu → Graphics → **Native renderer** draws the game's Direct3D calls natively with
+Menu → Graphics → **Renderer** → *NativeX* draws the game's Direct3D calls natively with
 [NativeXRenderer](https://github.com/Panchovix/NativeXRenderer) instead of emulating the Xbox 360's GPU. On the Ayn
 Thor it reaches 38.7 instead of 26.3 FPS at the original 1120x704 scene with a 60 FPS cap; at small scenes both are
 about the same. It is experimental: some scenes may still look wrong. Building it needs a NativeXRenderer checkout

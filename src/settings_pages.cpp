@@ -17,6 +17,7 @@
 #include "portal_rex/button_prompts.h"
 #include "portal_rex/discord_presence.h"
 #include "portal_rex/player_menu.h"
+#include "portal_rex/renderer_setting.h"
 #include "portal_rex/settings_schema.h"
 #include "portal_rex/shared_progress_play.h"
 #include "portal_rex/mods.h"
@@ -169,29 +170,6 @@ SettingsPage GraphicsPage() {
 #endif
   scene.restart = true;
   page.settings.push_back(scene);
-#ifdef SSA_NATIVE_X_RENDERER
-  // NativeXRenderer (docs/native-x-renderer-ssa.md): the game's Direct3D drawn natively instead of
-  // the Xbox 360's GPU emulated.
-  Setting renderer;
-  renderer.cvar = "native_x_renderer";
-  renderer.en = "Native renderer (experimental)";
-  renderer.de = "Nativer Renderer (experimentell)";
-  renderer.help_en =
-      "Off: the Xbox 360's graphics chip is emulated, as tested so far.\n"
-      "On: the game's drawing is done directly on this device's GPU. Much less GPU work (2.5x "
-      "less measured on a PC), so higher frame rates and sharper pictures.\n"
-      "\n"
-      "EXPERIMENTAL: some scenes may look wrong.";
-  renderer.help_de =
-      "Aus: Der Grafikchip der Xbox 360 wird nachgebildet, wie bisher getestet.\n"
-      "An: Das Spiel zeichnet direkt mit der Grafik dieses Ger\xC3\xA4ts. Viel weniger "
-      "Grafikarbeit (am PC 2,5-mal weniger gemessen), also mehr Bilder pro Sekunde und ein "
-      "sch\xC3\xA4rferes Bild.\n"
-      "\n"
-      "EXPERIMENTELL: Manche Szenen k\xC3\xB6nnen falsch aussehen.";
-  renderer.restart = true;
-  page.settings.push_back(renderer);
-#endif
 #if REX_PLATFORM_ANDROID
   // Frame generation (Lossless Scaling, the presenter's lsfg integration): needs the player's own
   // Lossless.dll in the app's files folder.
@@ -409,19 +387,10 @@ SettingsPage GraphicsPage() {
         {"vulkan", "Vulkan", "Vulkan"},
         {"native", "New Vulkan (experimental)", "Neues Vulkan (experimentell)"}}});
 #else
-  // How the game is drawn (the SDK's Xenos emulation or its native Vulkan renderer, as on the PC); no DirectX here.
-  page.settings.push_back(
-      {"gpu_backend", "Renderer", "Renderer",
-       "How the game uses this device's graphics chip. Takes effect when the game starts again.\n"
-       "Standard: the Xbox 360's graphics chip is emulated.\n"
-       "New Vulkan (experimental): the original project's own renderer, made for weak graphics chips and handhelds. "
-       "Some effects may look wrong.",
-       "Wie das Spiel den Grafikchip dieses Ger\xC3\xA4ts nutzt. Wirkt beim n\xC3\xA4" "chsten Spielstart.\n"
-       "Standard: Der Grafikchip der Xbox 360 wird nachgebildet.\n"
-       "Neues Vulkan (experimentell): der eigene Renderer des Originalprojekts, f\xC3\xBCr schwache Grafikchips "
-       "und Handhelds. Manche Effekte k\xC3\xB6nnen falsch aussehen.",
-       {{"any", "Standard", "Standard"},
-        {"native", "New Vulkan (experimental)", "Neues Vulkan (experimentell)"}}});
+  // How the game is drawn: the SDK's Xenos emulation, its New Vulkan or NativeXRenderer (renderer_setting.h).
+  page.settings.push_back(skylanders::RendererSetting(
+      "Recommended for this game: NativeX.",
+      "Empfohlen f\xC3\xBCr dieses Spiel: NativeX."));
   // Small screens (a 6" handheld at 1080p): the menus larger (skylanders-portal menu_draw.cpp).
   page.settings.push_back(
       {"menu_scale", "Menu size", "Men\xC3\xBCgr\xC3\xB6\xC3\x9F" "e",
