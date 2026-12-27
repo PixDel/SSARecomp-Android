@@ -98,7 +98,7 @@ Light. For developers, `tools/android/build.ps1 -Apk` still builds the stand-alo
   (the original 1120x704, the NativeX renderer, 30 FPS); on the MagicPad 2 the emulated renderer reached a steady
   30 FPS only at 560x352, so lower the 3D picture size if your device can't keep up.
   On the Thor it plays well at the best picture, at 30 FPS, and depending on the scene even faster with the
-  limit raised (with NativeX, 38.7 FPS at the original size with a 60 FPS limit).
+  limit raised (with NativeX and a 60 FPS limit, 30 to 60 FPS at the original size in the first level).
 
 ## How it plays
 
@@ -172,8 +172,8 @@ is barely tested: on displays fixed at 120 Hz the extra frames aren't evenly spa
 
 Menu → Graphics → **Renderer** → *NativeX* draws the game's Direct3D calls natively with
 [NativeXRenderer](https://github.com/Panchovix/NativeXRenderer) instead of emulating the Xbox 360's GPU. On the Ayn
-Thor it reaches 38.7 instead of 26.3 FPS at the original 1120x704 scene with a 60 FPS cap; at small scenes both are
-about the same. It is experimental: some scenes may still look wrong. Building it needs a NativeXRenderer checkout
+Thor it reaches about 40 instead of 25 FPS with New Vulkan at the original 1120x704 scene (the first level's start, 60 FPS
+limit). It is experimental: some scenes may still look wrong. Building it needs a NativeXRenderer checkout
 (`-DSSA_NATIVE_X_RENDERER_DIR`); without one the app builds without the option. What was fixed for this game and the
 measurements are in [docs/native-x-renderer-ssa.md](docs/native-x-renderer-ssa.md).
 
