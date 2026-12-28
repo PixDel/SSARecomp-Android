@@ -16,6 +16,7 @@
 #include "portal/picture_preset.h"
 #include "portal_rex/button_prompts.h"
 #include "portal_rex/discord_presence.h"
+#include "portal_rex/photo_mode.h"
 #include "portal_rex/player_menu.h"
 #include "portal_rex/renderer_setting.h"
 #include "portal_rex/settings_schema.h"
@@ -83,7 +84,7 @@ Setting PresetSetting() {
                "Wie auf der Konsole: das Bild der Xbox 360, mit 30 FPS.\n"
                "\n"
                "Von Leistung zu Qualit\xC3\xA4t zu Beste halbiert jede Stufe ungef\xC3\xA4hr die Bildrate.";
-  s.preset = [base = s.preset](const std::string& value) -> std::vector<std::pair<std::string, std::string>> {
+  s.preset = [base = s.preset, current = s.current](const std::string& value) -> std::vector<std::pair<std::string, std::string>> {
     if (value == "console") {
       std::vector<std::pair<std::string, std::string>> look = base(value);
       look.insert(look.end(), {{"frame_rate_limit", "30"}, {"swap_post_effect", "none"}, {"bloom_strength", "0"}});
@@ -91,7 +92,7 @@ Setting PresetSetting() {
       return look;
     }
     std::vector<std::pair<std::string, std::string>> settings = base(value);
-    if (rex::cvar::GetFlagByName("frame_rate_limit") == "30") settings.push_back({"frame_rate_limit", "60"});
+    if (current() == "console") settings.push_back({"frame_rate_limit", "60"});
     return settings;
   };
   return s;
@@ -137,14 +138,16 @@ SettingsPage GraphicsPage() {
                 "Original: as on the Xbox 360, a bit soft.\n"
                 "Full: sharper at every step of \"Resolution\".\n"
                 "\n"
-                "Full costs about 12 % of the frame rate at 2x and almost nothing at 1x. Only works with DirectX 12.",
+                "Full costs about 12 % of the frame rate at 2x, and up to a third on graphics inside the processor. "
+                "It doesn't work with Vulkan (the picture is then Original), New Vulkan can do it.",
                 "Wie gro\xC3\x9F das Spiel seine 3D-Welt zeichnet, bevor \xE2\x80\x9E" "Aufl\xC3\xB6sung\xE2\x80\x9C "
                 "sie vergr\xC3\xB6\xC3\x9F" "ert.\n"
                 "Niedrig: weicher, f\xC3\xBCr schwache PCs.\n"
                 "Original: wie auf der Xbox 360, etwas weich.\n"
-                "Voll: sch\xC3\xA4rfer, bei jeder ihrer Stufen.\n"
+                "Voll: sch\xC3\xA4rfer, bei jeder Stufe von \xE2\x80\x9E" "Aufl\xC3\xB6sung\xE2\x80\x9C.\n"
                 "\n"
-                "Voll kostet bei 2x etwa 12 % der Bildrate, bei 1x fast nichts. Geht nur mit DirectX 12.",
+                "Voll kostet bei 2x etwa 12 % der Bildrate, auf Grafik im Prozessor bis zu einem Drittel. "
+                "Mit Vulkan geht es nicht (das Bild ist dann Original), mit Neues Vulkan schon.",
                 {{"1024x576", "Low (1024x576)", "Niedrig (1024x576)"},
                  {"", "Original (1120x704)", "Original (1120x704)"},
                  {"1280x720", "Full (720p)", "Voll (720p)"}}};
@@ -351,14 +354,14 @@ SettingsPage GraphicsPage() {
        "How exactly your PC copies the graphics of the Xbox 360.\n"
        "Automatic (recommended): picks what suits your graphics card.\n"
        "Fast: the highest frame rate.\n"
-       "Exact: worth a try when surfaces look wrong. Costs about a third of the frame rate.\n"
+       "Exact: worth a try when surfaces look wrong. Costs about a third of the frame rate, much more on Intel graphics.\n"
        "\n"
        "Only works with DirectX 12.",
        "Wie genau dein PC die Grafik der Xbox 360 nachbildet.\n"
        "Automatisch (empfohlen): nimmt, was zu deiner Grafikkarte passt.\n"
        "Schnell: die h\xC3\xB6" "chste Bildrate.\n"
        "Genau: einen Versuch wert, wenn Oberfl\xC3\xA4" "chen falsch aussehen. Kostet rund ein Drittel der "
-       "Bildrate.\n"
+       "Bildrate, auf Intel-Grafik viel mehr.\n"
        "\n"
        "Geht nur mit DirectX 12.",
        // "auto" (or nothing set): the SDK picks (render_target_cache.cpp); older settings files said "rtv"
@@ -368,21 +371,34 @@ SettingsPage GraphicsPage() {
         {"rov", "Exact", "Genau"}}});
   page.settings.push_back(
       {"d3d12_adapter", "Graphics card", "Grafikkarte",
-       "Which graphics card draws the game, for PCs with more than one.",
-       "Welche Grafikkarte das Spiel darstellt, f\xC3\xBCr PCs mit mehreren Grafikkarten.",
+       "Which graphics card draws the game, for PCs with more than one.\n"
+       "Automatic: the fastest one.\n"
+       "GPU 1 is usually the one your screen is plugged into, on laptops often the slow one.\n"
+       "\n"
+       "Only works with DirectX 12.",
+       "Welche Grafikkarte das Spiel darstellt, f\xC3\xBCr PCs mit mehreren.\n"
+       "Automatisch: die schnellste.\n"
+       "GPU 1 ist meist die, an der dein Bildschirm h\xC3\xA4ngt, bei Laptops oft die langsame.\n"
+       "\n"
+       "Geht nur mit DirectX 12.",
        {{"-1", "Automatic", "Automatisch"}, {"0", "GPU 1", "GPU 1"}, {"1", "GPU 2", "GPU 2"}}});
   page.settings.push_back(
       {"gpu_backend", "DirectX or Vulkan", "DirectX oder Vulkan",
-       "Two ways for the game to use your graphics card. If all is well, leave it on Automatic.\n"
+       "Ways for the game to use your graphics card. If all is well, leave it on Automatic.\n"
        "DirectX 12: tested the most.\n"
-       "Vulkan: just as fast. Worth a try when the game crashes or the picture looks wrong.\n"
-       "New Vulkan (experimental, was called Native Vulkan): faster on weak graphics cards and handhelds. Some "
-       "effects may look wrong, and there are no PlayStation button icons.",
-       "Zwei Wege, wie das Spiel deine Grafikkarte nutzt. L\xC3\xA4uft alles gut, lass es auf Automatisch.\n"
+       "Vulkan: about as fast. Worth a try when the game crashes or the picture looks wrong.\n"
+       "New Vulkan (experimental, was called Native Vulkan): faster on weak graphics cards and "
+       "handhelds. Some effects may look wrong.\n"
+       "\n"
+       "With both Vulkans the game keeps its Xbox button icons.",
+       "Wege, wie das Spiel deine Grafikkarte nutzt. L\xC3\xA4uft alles gut, lass es auf Automatisch.\n"
        "DirectX 12: am meisten getestet.\n"
-       "Vulkan: genauso schnell. Einen Versuch wert, wenn das Spiel abst\xC3\xBCrzt oder das Bild falsch aussieht.\n"
-       "Neues Vulkan (experimentell, hie\xC3\x9F Natives Vulkan): schneller auf schwachen Grafikkarten und "
-       "Handhelds. Manche Effekte k\xC3\xB6nnen falsch aussehen, und PlayStation-Tastensymbole gibt es damit nicht.",
+       "Vulkan: etwa gleich schnell. Einen Versuch wert, wenn das Spiel abst\xC3\xBCrzt oder das Bild "
+       "falsch aussieht.\n"
+       "Neues Vulkan (experimentell, hie\xC3\x9F Natives Vulkan): schneller auf schwachen Grafikkarten "
+       "und Handhelds. Manche Effekte k\xC3\xB6nnen falsch aussehen.\n"
+       "\n"
+       "Mit beiden Vulkans beh\xC3\xA4lt das Spiel seine Xbox-Tastensymbole.",
        {{"any", "Automatic (DirectX 12)", "Automatisch (DirectX 12)"}, {"d3d12", "DirectX 12", "DirectX 12"},
         {"vulkan", "Vulkan", "Vulkan"},
         {"native", "New Vulkan (experimental)", "Neues Vulkan (experimentell)"}}});
@@ -518,15 +534,21 @@ SettingsPage PortalPage() {
                "Real portal only: no menu.\n"
                "None: no portal at all.\n"
                "\n"
-               "Real figures are backed up in figures\\real before the game writes to them.",
+               "Automatic keeps a copy of each real figure in Documents\\Skylanders\\Figures\\real before "
+               "the game writes to it. Real portal only makes no copies.\n"
+               "\n"
+               "Changes when you close this menu: your Skylanders come off the portal for a moment.",
                "Woher die Figuren kommen.\n"
-               "Automatisch: Das Portal-Men\xC3\xBC (Xbox-Taste) stellt Figuren auf, und ein echtes Portal of Power "
-               "geht, sobald es eingesteckt ist, f\xC3\xBCr die Figuren, die du hast, und die, die du nicht hast.\n"
+               "Automatisch: Das Portal-Men\xC3\xBC (Xbox-Taste) hat jede Figur, und ein echtes Portal of Power "
+               "funktioniert auch, sobald es eingesteckt ist.\n"
                "Virtuell: nur das Men\xC3\xBC; ein echtes Portal wird nicht benutzt.\n"
                "Nur echtes Portal: ohne Men\xC3\xBC.\n"
                "Keins: gar kein Portal.\n"
                "\n"
-               "Echte Figuren werden in figures\\real gesichert, bevor das Spiel auf sie schreibt.",
+               "Automatisch legt von jeder echten Figur eine Kopie in Dokumente\\Skylanders\\Figures\\real "
+               "ab, bevor das Spiel auf sie schreibt. Nur echtes Portal macht keine Kopien.\n"
+               "\n"
+               "Gilt, sobald du dieses Men\xC3\xBC schlie\xC3\x9Ft: Deine Skylander kommen kurz vom Portal.",
                {{"hybrid", "Automatic (menu + real portal)", "Automatisch (Men\xC3\xBC + echtes Portal)"},
                 {"software", "Virtual (menu only)", "Virtuell (nur Men\xC3\xBC)"},
                 {"usb", "Real portal only", "Nur echtes Portal"},
@@ -548,7 +570,6 @@ SettingsPage PortalPage() {
   mode.options = {{"software", "Virtual (menu)", "Virtuell (Men\xC3\xBC)"},
                   {"none", "None", "Keins"}};
 #endif
-  mode.restart = true;
   page.settings.push_back(mode);
   page.settings.push_back(
       {"portal_menu_auto_open", "Open menu automatically", "Men\xC3\xBC automatisch \xC3\xB6" "ffnen",
@@ -709,11 +730,14 @@ SettingsPage ControlsPage() {
 #if !REX_PLATFORM_ANDROID
   page.settings.push_back(
       {"mnk_mode", "Keyboard and mouse", "Tastatur und Maus",
-       "Play with the keyboard as a controller.", "Mit der Tastatur als Controller spielen."});
+       "Play with keyboard and mouse as a controller. The left mouse button is X, the right one "
+       "Y (the attacks).",
+       "Mit Tastatur und Maus als Controller spielen. Die linke Maustaste ist X, die rechte Y "
+       "(die Angriffe)."});
   Setting keyboard_player{
       "keyboard_player", "Keyboard plays as", "Tastatur spielt als",
       "Which player the keyboard controls. Controllers are assigned in the player menu (L3 + R3).",
-      "Welcher Spieler die Tastatur ist. Controller teilst du im Spieler-Men\xC3\xBC zu (L3 + R3).",
+      "Welchen Spieler die Tastatur steuert. Controller teilst du im Spieler-Men\xC3\xBC zu (L3 + R3).",
       {{"1", "Player 1", "Spieler 1"},
        {"2", "Player 2", "Spieler 2"}}};
   keyboard_player.enabled_by = "mnk_mode";  // greyed while the keyboard is off
@@ -796,6 +820,7 @@ SettingsPage CameraPage() {
     }
     return options;
   };
+  page.settings.push_back(skylanders::PhotoModeSetting());
   add("free_camera", "Free camera", "Freie Kamera",
       "Two more cameras besides the game's own: a third-person camera behind your Skylander and "
       "one you turn yourself. LT + R3 switches between the three; LT + right stick (or the right "
@@ -850,22 +875,22 @@ SettingsPage ExtrasPage() {
                            "players 1 and 2 are in. "
                            "Experimental: the parts made for two players (cannons, minigames) aren't all checked "
                            "yet.\nOff: a third figure is 'too many', as in the original.",
-                           "Ein dritter Skylander auf dem Portal spielt als Spieler 3, mit dem dritten Controller: Dort A "
-                           "dr\xC3\xBC" "cken, sobald Spieler 1 und 2 dabei sind. "
-                           "Experimentell: Die Stellen f\xC3\xBC" "r zwei Spieler (Kanonen, Minispiele) sind noch "
-                           "nicht alle gepr\xC3\xBC" "ft.\nAus: Eine dritte Figur ist 'zu viele', wie im Original."};
+                           "Ein dritter Skylander auf dem Portal spielt als Spieler 3, mit dem dritten Controller: "
+                           "Dr\xC3\xBC" "ck dort A, sobald Spieler 1 und 2 dabei sind. Experimentell: Die Stellen "
+                           "f\xC3\xBCr zwei Spieler (Kanonen, Minispiele) sind noch nicht alle gepr\xC3\xBC" "ft.\nAus: "
+                           "Eine dritte Figur ist \xE2\x80\x9Ezu viel\xE2\x80\x9C, wie im Original."};
     third.restart = true;
     page.settings.push_back(std::move(third));
     // extra_players_hook.cpp PlayableExtras(): a fourth figure plays as player 4 (read once at the start, as above).
     auto fourth = decltype(page.settings)::value_type{"extra_players_four", "Fourth player (experimental)",
                            "Vierter Spieler (experimentell)",
                            "A fourth Skylander on the portal plays as player 4, with the fourth controller. Needs "
-                           "\"Third player\" on, and is just as experimental. With four players the game has no room left "
-                           "for a magic item or an adventure pack.\nOff: a fourth figure is 'too many'.",
+                           "\"Third player\" on, and is just as experimental. A magic item or an adventure pack still fits "
+                           "beside four players.\nOff: a fourth figure is 'too many'.",
                            "Ein vierter Skylander auf dem Portal spielt als Spieler 4, mit dem vierten Controller. "
-                           "Nur mit Dritter Spieler; experimentell wie dieser. Mit vier Spielern hat das Spiel keinen "
-                           "Platz mehr f\xC3\xBCr einen magischen Gegenstand oder ein Abenteuer-Pack.\nAus: Eine "
-                           "vierte Figur ist 'zu viele'."};
+                           "Braucht \xE2\x80\x9E" "Dritter Spieler\xE2\x80\x9C und ist genauso experimentell. Ein magisches "
+                           "Objekt oder ein Abenteuer-Pack passt neben vier Spielern noch aufs Portal.\nAus: Eine vierte Figur "
+                           "ist \xE2\x80\x9Ezu viel\xE2\x80\x9C."};
     fourth.restart = true;
     fourth.shown_by = "extra_players";
     page.settings.push_back(std::move(fourth));
@@ -896,9 +921,8 @@ SettingsPage ExtrasPage() {
   page.settings.push_back({"unused_voice_lines", "Unused voice lines", "Ungenutzte Spr\xC3\xBC" "che",
                            "Gill Grunt's hose starts with an animation, a valve sound and a voice line that are in the "
                            "game's files but never used. Takes effect from the next level on.",
-                           "Gill Grunts Wasserschlauch startet mit der Animation, dem Ventil und der Sprachzeile, "
-                           "die seine Dateien daf\xC3\xBCr haben, die das Spiel aber nie abspielt. Ab dem "
-                           "n\xC3\xA4" "chsten Level."});
+                           "Gill Grunts Wasserschlauch startet mit einer Animation, einem Ventilger\xC3\xA4usch und einem "
+                           "Spruch, die im Spiel stecken, aber nie benutzt werden. Ab dem n\xC3\xA4" "chsten Level."});
   return page;
 }
 

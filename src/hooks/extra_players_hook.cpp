@@ -32,6 +32,8 @@
 //  8. The hand-over (the portal manager's update, sub_8264A2D0): a character figure that got no player slot (both
 //     taken) is given to player 3 with the game's own give, sub_827E2768; when the figure leaves, player 3 is deleted
 //     (as the world bounds check deletes); after a level load (no player 3 for 3 s) it is given and queued again.
+// 50. A fifth toy beside four players, a magic item or an adventure pack: the portal manager has four toy records, so it
+//     gets a manager of ours, on which the game's own update runs too.
 //
 // Every hook returns at once with extra_players off; then nothing differs from the game.
 
@@ -966,7 +968,7 @@ REX_HOOK_RAW(sub_826340A0) {
   const bool extra = On() && AnyExtra();
   static thread_local uint32_t checks = 0;
   static thread_local bool wheel = false;
-  if (checks++ % 256 == 0) wheel = !REXCVAR_GET(portal_swap_wheel_buttons).empty();
+  if (checks++ % 256 == 0) wheel = !REXCVAR_GET(portal_swap_wheel_buttons).empty() || !REXCVAR_GET(portal_swap_wheel_beside_buttons).empty();
   if (!(extra || wheel) || !HeapPointer(state) || Word(base, state + kSceneNameOffset) != kMainSceneName) return;
   float m[16];
   for (uint32_t k = 0; k < 16; ++k) m[k] = WordFloat(base, state + kViewProjection + 4 * k);
@@ -2468,10 +2470,271 @@ void WatchJoinScreen(uint8_t* base, int playable, HandClock::time_point now) {
               ListPlayers(base, kSpawnMgr + 124), ssarecomp::PortalPromptActive() ? "up" : "none", extras);
 }
 
+// ---- 50. A fifth toy: a magic item or an adventure pack beside four players ------------------------------------------
+// The portal manager (0x82C5E980, sub_82643FF0 sets it up) has four toy records, and four Skylanders fill them. The
+// portal's driver knows 16 toys (0x82C4EFB4, 1060 bytes each: +0 its state, 3 for the one poll it arrives in, then 1,
+// 2 for the one it leaves in, then 0; +8 the driver's own work on it, 1 or 2 while it goes on), but the manager's
+// update looks for a free record only in the poll of the arrival: a fifth toy was never seen at all.
+// Here it gets a manager of its own in our memory, laid out as the game's, and the game's own update (sub_8264A2D0)
+// runs on that too: it reads the toy, finds out what it is and, for the item slot (+5040), hands it to the session as
+// player number 2, as always. Only record 0 of it is used. Both its player slots (+5032 / +5036) name that same record, so
+// they are never free and no Skylander can become player 1 or 2 from there. The game's +5040 then points at our record:
+// a second item is "too many" as ever, and the two functions that read the item from its record (sub_82645788 its
+// serial, sub_826454E0 what it is) run on our manager. They, sub_82645278 (compares the pointer only) and the update
+// are all that read +5040 (every access with that offset in the code, 2026-12-26).
+// What is written to a figure doesn't change: a write starts from a player slot of the game's manager (sub_82645620,
+// sub_82649D58, sub_82649F30, 13.) and takes record, toy and data from that one record's number. The players' records are
+// never moved or copied, and nothing calls those three with our manager: an item is only read, as in the game.
+// The item can be there first (three players and the item, then the fourth figure): then the item's record moves to our
+// manager, once it is at rest, and the fourth figure gets the free place by being shown to the game as just arrived.
+// A Skylander as the fifth figure waits in our manager without a word, as it did unseen until now, and goes over the
+// same way when a place gets free.
+// Only while a fourth figure can play and four places are taken; with two or three players nothing here runs but a look
+// at the four records. The portal's own thread (sub_8264ABB8: poll, then the update, under the manager's lock) does all
+// of it; only the two reading functions come from the main thread as well.
+extern "C" void __imp__sub_82645788(PPCContext& __restrict ctx, uint8_t* base);  // the item's serial (manager)
+extern "C" void __imp__sub_826454E0(PPCContext& __restrict ctx, uint8_t* base);  // which item it is (manager)
+extern "C" void sub_82643BE8(PPCContext& __restrict ctx, uint8_t* base);  // item, pack or sidekick by toy id: (out, id)
+namespace {
+constexpr uint32_t kPortalMgr = 0x82C5E980;
+constexpr uint32_t kPortalMgrSize = 5080;
+constexpr uint32_t kMgrRecords = 4, kRecordSize = 88;                          // + 88 * n, the toy records
+constexpr uint32_t kMgrSerials = 356, kSerialSize = 32;                        // + 32 * n
+constexpr uint32_t kMgrData = 484, kDataSize = 112;                            // + 112 * n
+constexpr uint32_t kMgrMore = 932, kMoreSize = 1024;                           // + 1024 * n
+constexpr uint32_t kMgrMarks = 5028, kMgrSlots = 5032, kMgrItem = 5040;        // a byte per record; two words; one
+constexpr uint32_t kMgrItemSerial = 5052, kMgrWaiting = 5060;                  // 4 bytes; a word per record
+constexpr uint32_t kDriverToys = 0x82C4EFB4, kDriverToySize = 1060, kDriverToyCount = 16;
+constexpr uint32_t kToyHere = 1, kToyArrives = 3;  // a driver toy's state (+0)
+// What the update gives a new record to do (li r28,35 at 0x8264AA20): read its two parts (1, 2), then find a place (32).
+constexpr uint32_t kNewToy = 35;
+
+// Our manager, 0 until a fourth figure can play and the block is there. Word() doesn't read it (its heap is lower).
+std::atomic<uint32_t> g_fifth_mgr{0};
+
+uint32_t GetWord(uint8_t* base, uint32_t at) { return rex::memory::load_and_swap<uint32_t>(base + at); }
+
+bool ToyPresent(uint8_t* base, uint32_t toy) {
+  const uint32_t state = Word(base, toy);
+  return state == kToyHere || state == kToyArrives;
+}
+
+// Nothing of the driver's under way for this record: it can be moved or dropped.
+bool RecordAtRest(uint8_t* base, uint32_t record) {
+  const uint32_t work = Word(base, GetWord(base, record) + 8);
+  return base[record + 29] == 0 && work != 1 && work != 2;
+}
+
+// A record as the update makes it for a new toy (0x8264AAB8), without the toy.
+void EmptyRecord(uint8_t* base, uint32_t record) {
+  std::memset(base + record, 0, kRecordSize);
+  PutWord(base, record + 40, 0xFFFFFFFFu);
+}
+
+void EmptyFifth(uint8_t* base, uint32_t fifth) {
+  std::memset(base + fifth, 0, kPortalMgrSize);
+  EmptyRecord(base, fifth + kMgrRecords);
+}
+
+// A toy into record 0 of our manager, with both player slots on it (see above).
+void SeatFifth(uint8_t* base, uint32_t fifth, uint32_t toy) {
+  const uint32_t record = fifth + kMgrRecords;
+  EmptyFifth(base, fifth);
+  PutWord(base, record, toy);
+  PutWord(base, fifth + kMgrSlots, record);
+  PutWord(base, fifth + kMgrSlots + 4, record);
+  PutWord(base, fifth + kMgrWaiting, kNewToy);
+}
+
+// The item in the game's record n, read and handed over, goes to our manager with all its data, so the game goes on with
+// the same item. Its two pointers into the manager (+12, +24, where a read puts its data) go along. The game's item
+// pointer changes only when our side is complete: the main thread asks which item it is without the lock.
+void MoveItemToFifth(uint8_t* base, uint32_t mgr, uint32_t fifth, uint32_t n) {
+  const uint32_t from = mgr + kMgrRecords + kRecordSize * n, record = fifth + kMgrRecords;
+  SeatFifth(base, fifth, GetWord(base, from));
+  std::memcpy(base + record, base + from, kRecordSize);
+  auto part = [&](uint32_t start, uint32_t size) {
+    const uint32_t old = mgr + start + size * n;
+    std::memcpy(base + fifth + start, base + old, size);
+    for (const uint32_t at : {record + 12, record + 24}) {
+      const uint32_t pointer = GetWord(base, at);
+      if (pointer >= old && pointer < old + size) PutWord(base, at, fifth + start + (pointer - old));
+    }
+  };
+  part(kMgrSerials, kSerialSize);
+  part(kMgrData, kDataSize);
+  part(kMgrMore, kMoreSize);
+  std::memcpy(base + fifth + kMgrItemSerial, base + mgr + kMgrItemSerial, 4);
+  base[fifth + kMgrMarks] = base[mgr + kMgrMarks + n];
+  PutWord(base, fifth + kMgrWaiting, 0);
+  PutWord(base, fifth + kMgrItem, record);
+  std::atomic_thread_fence(std::memory_order_release);
+  PutWord(base, mgr + kMgrItem, record);
+  EmptyRecord(base, from);
+  PutWord(base, mgr + kMgrWaiting + 4 * n, 0);
+  base[mgr + kMgrMarks + n] = 0;
+}
+
+// The fifth toy was the item and left: the event the game's update queues when the toy in its item slot does
+// (0x8264A468..0x8264A4B4), with sub_827E24E8(session, 2, the item, &its serial's first 4 bytes).
+void QueueFifthItemRemoved(PPCContext& __restrict ctx, uint8_t* base, uint32_t fifth) {
+  const uint64_t old_r1 = ctx.r1.u64;
+  const uint32_t buf = ctx.r1.u32 - 256;
+  ctx.r1.u64 = old_r1 - 512;
+  PutWord(base, buf, 0);
+  ctx.r3.u64 = buf;
+  ctx.r4.u64 = (uint32_t(base[fifth + kMgrSerials + 17]) << 8) | base[fifth + kMgrSerials + 16];
+  sub_82643BE8(ctx, base);
+  ctx.r3.u64 = kSession;
+  ctx.r4.u64 = 2;
+  ctx.r5.u64 = GetWord(base, buf);
+  ctx.r6.u64 = fifth + kMgrItemSerial;
+  sub_827E24E8(ctx, base);
+  ctx.r1.u64 = old_r1;
+}
+
+// Before the game's update, right after the poll: the fifth toy that left, and who gets a place.
+void FifthToyBefore(PPCContext& __restrict ctx, uint8_t* base, uint32_t mgr) {
+  if (PlayableExtras() < 2 || mgr != kPortalMgr) return;
+  uint32_t fifth = g_fifth_mgr.load(std::memory_order_acquire);
+  if (!fifth) {
+    static uint32_t block = 0;
+    fifth = LazyBlock(block, kPortalMgrSize);
+    if (!fifth) return;
+    EmptyFifth(base, fifth);
+    g_fifth_mgr.store(fifth, std::memory_order_release);
+  }
+  const uint32_t record = fifth + kMgrRecords;
+  uint32_t toy = GetWord(base, record);
+  if (toy && !ToyPresent(base, toy)) {
+    if (GetWord(base, fifth + kMgrItem)) {
+      const uint64_t saved_r3 = ctx.r3.u64;
+      QueueFifthItemRemoved(ctx, base, fifth);
+      ctx.r3.u64 = saved_r3;
+      // Before the game's update: that would look for the leaving toy's data in its own records.
+      if (GetWord(base, mgr + kMgrItem) == record) PutWord(base, mgr + kMgrItem, 0);
+      REXLOG_INFO("Extra players: the item beside four players left the portal");
+    }
+    EmptyFifth(base, fifth);
+    toy = 0;
+  }
+  // The game's four places. A toy shown as just arrived goes into the first empty one, also one the update empties in the
+  // same call. The hand-over below takes a leaving player's figure out of g_given only after that, and another toy in
+  // that record would then be his: so nothing moves while a toy is leaving or an empty record is still somebody's.
+  int place = -1, other = -1, players = 0;
+  bool leaving = false;
+  uint32_t holders[4] = {};
+  for (uint32_t n = 0; n < 4; ++n) {
+    const uint32_t rec = mgr + kMgrRecords + kRecordSize * n;
+    holders[n] = Word(base, rec);
+    if (!holders[n]) {
+      if (g_given[n]) leaving = true;
+      if (place < 0) place = int(n);
+    } else if (!ToyPresent(base, holders[n])) {
+      leaving = true;
+    } else if (g_given[n] || rec == Word(base, mgr + kMgrSlots) || rec == Word(base, mgr + kMgrSlots + 4)) {
+      ++players;
+    } else {
+      other = int(n);
+    }
+  }
+  if (leaving) return;
+  const bool item_seated = toy && GetWord(base, fifth + kMgrItem) != 0;
+  // Four players no longer: a Skylander waiting with us goes over to the game as a toy that just arrived.
+  if (toy && !item_seated && place >= 0 && Word(base, toy) == kToyHere && RecordAtRest(base, record)) {
+    EmptyFifth(base, fifth);
+    PutWord(base, toy, kToyArrives);
+    REXLOG_INFO("Extra players: a place is free again, the toy that waited goes to the game");
+    return;
+  }
+  // The first toy on the portal that has no record: only one that arrived with every place taken.
+  uint32_t loose = 0;
+  for (uint32_t k = 0; k < kDriverToyCount && !loose; ++k) {
+    const uint32_t at = kDriverToys + kDriverToySize * k;
+    const bool held = at == toy || std::find(std::begin(holders), std::end(holders), at) != std::end(holders);
+    if (!held && Word(base, at) == kToyHere) loose = at;
+  }
+  if (!loose) return;
+  if (toy) {
+    if (item_seated && place >= 0) PutWord(base, loose, kToyArrives);  // a player changed his figure, the new one on first
+    return;
+  }
+  if (players == 4) {
+    SeatFifth(base, fifth, loose);
+    REXLOG_INFO("Extra players: a fifth toy is on the portal beside four players");
+    return;
+  }
+  if (players != 3 || other < 0) return;
+  const uint32_t rec = mgr + kMgrRecords + kRecordSize * uint32_t(other);
+  if (Word(base, mgr + kMgrItem) != rec || Word(base, holders[other]) != kToyHere || Word(base, rec + 4) != 0 ||
+      Word(base, mgr + kMgrWaiting + 4 * uint32_t(other)) != 0 || !RecordAtRest(base, rec)) {
+    return;  // not the item, or it is still being read
+  }
+  MoveItemToFifth(base, mgr, fifth, uint32_t(other));
+  PutWord(base, loose, kToyArrives);
+  REXLOG_INFO("Extra players: the item makes room for a fourth figure");
+}
+
+// After it: the game's update once more, on our manager. Not in a poll in which a toy arrives (the update puts one into
+// every free record it sees, ours too; the next poll is 12 ms on), and not while the game has an item of its own.
+void FifthToyAfter(PPCContext& __restrict ctx, uint8_t* base, uint32_t mgr) {
+  const uint32_t fifth = g_fifth_mgr.load(std::memory_order_acquire);
+  if (!fifth || mgr != kPortalMgr) return;
+  const uint32_t record = fifth + kMgrRecords;
+  const uint32_t toy = GetWord(base, record);
+  if (!toy || Word(base, toy) != kToyHere) return;
+  for (uint32_t k = 0; k < kDriverToyCount; ++k) {
+    if (Word(base, kDriverToys + kDriverToySize * k) == kToyArrives) return;
+  }
+  const uint32_t item = Word(base, mgr + kMgrItem);
+  if (item && item != record) return;
+  const uint64_t saved_r3 = ctx.r3.u64;
+  ctx.r3.u64 = fifth;
+  __imp__sub_8264A2D0(ctx, base);
+  ctx.r3.u64 = saved_r3;
+  if (!item && GetWord(base, fifth + kMgrItem) == record) {
+    PutWord(base, mgr + kMgrItem, record);
+    REXLOG_INFO("Extra players: toy {} is the item beside four players",
+                (uint32_t(base[fifth + kMgrSerials + 17]) << 8) | base[fifth + kMgrSerials + 16]);
+  }
+}
+
+// Our manager while the game's item is there: its +5040 names our record, or is still 0 in the update that hands the
+// item over (the session asks for the serial within that call). 0: the game's own.
+uint32_t ItemManager(uint8_t* base, uint32_t mgr) {
+  if (mgr != kPortalMgr) return 0;
+  const uint32_t fifth = g_fifth_mgr.load(std::memory_order_acquire);
+  if (!fifth) return 0;
+  const uint32_t item = GetWord(base, mgr + kMgrItem), record = fifth + kMgrRecords;
+  return item == record || (item == 0 && GetWord(base, fifth + kMgrItem) == record) ? fifth : 0;
+}
+}  // namespace
+
+REX_HOOK_RAW(sub_82645788) {
+  if (const uint32_t fifth = ItemManager(base, ctx.r3.u32)) ctx.r3.u64 = fifth;
+  __imp__sub_82645788(ctx, base);
+}
+REX_HOOK_RAW(sub_826454E0) {
+  const uint32_t mgr = ctx.r3.u32;
+  const uint32_t fifth = ItemManager(base, mgr);
+  if (fifth) ctx.r3.u64 = fifth;
+  __imp__sub_826454E0(ctx, base);
+  // After a level load the main thread asks once (sub_827F8280, without the lock) and takes 0 for "no item": not for one
+  // that moved over while it looked.
+  if (!fifth && ctx.r3.u32 == 0) {
+    if (const uint32_t moved = ItemManager(base, mgr)) {
+      ctx.r3.u64 = moved;
+      __imp__sub_826454E0(ctx, base);
+    }
+  }
+}
+
 REX_HOOK_RAW(sub_8264A2D0) {
   const uint32_t mgr = ctx.r3.u32;
+  FifthToyBefore(ctx, base, mgr);  // 50.
   __imp__sub_8264A2D0(ctx, base);
   if (!On()) return;
+  FifthToyAfter(ctx, base, mgr);  // 50.
   const uint64_t saved_r3 = ctx.r3.u64;
   const HandClock::time_point now = HandClock::now();
   const int playable = PlayableExtras();
@@ -3616,6 +3879,8 @@ REX_HOOK_RAW(sub_826DFBD8) {
 //   player 3's and 4's stood until the row (kRowOut): player 2's "Combo!" looked like player 4's (the owner, 2026-12-16).
 //   In the row every text has that place of its own. Its matrix has 2.0 as the position row's w (item +828; measured, the
 //   others' moves fit a 1.0), so a page's move counts twice for it: each move is divided by it.
+// - A magic item's circle (item ItemPlane, a picture of the item with its time running out around it) stands at the bottom
+//   in the middle, (0, -148) and 88 wide: right where the row has players 3 and 4. It moves up above the row.
 // - The join line (40.) is the HUD's own too. Each player page holds an item with the text "Press A to join"
 //   (P1_JoinMSG / P2_JoinMSG, text key PreesJoinMSG) and the plate behind it (HintsMessageBox03 / 02), parked below the
 //   screen; sub_82690F58(HUD, one, two) starts the
@@ -3634,6 +3899,7 @@ namespace {
 constexpr uint32_t kUiSystem = 0x82C590B0u;
 constexpr uint32_t kHudMenu = 0x82C577B4u;
 constexpr uint32_t kSecondRecord = 8;
+bool PanelRow();
 constexpr uint32_t kPageP1 = 0x7F5A7357u;   // crc32("HUDpage_P1"), a page's name hash at +0x20
 constexpr uint32_t kPageP2 = 0xE65322EDu;   // crc32("HUDpage_P2"): player 2's page, player 4's on the second HUD
 // An extra player whose page the second HUD draws: there, or resting (18.: his panel stays on its last frame).
@@ -3645,6 +3911,30 @@ constexpr uint32_t kComboItems[2] = {0x7517D038u, 0x44FFCAA5u};  // crc32("P1_Co
 // them. Layout units (853 wide at 16:9; a panel with its element sign is about 187 wide and starts 91 from the edge), so
 // 42 stay free at each edge and about 13 in the middle.
 constexpr float kRowOut = 49.0f, kRowIn = 142.0f;
+// The circle is four items: the plane the item's model turns on and the dark disc behind it, moved here, and the ring with
+// the time left and the ring under it (Y_Bar_02, Y_Bar_BG_02), whose place the game sets anew every frame: sub_8269E3A0
+// below. An item's name hash is at +0x18.
+struct MagicItemPart {
+  uint32_t name;
+  float place;  // its middle in the layout, y of the item's matrix at +820
+};
+constexpr MagicItemPart kMagicItemParts[] = {{0x1796B4C7u, -148.0f},   // crc32("ItemPlane")
+                                             {0x1DC49704u, -389.3f}};  // "MagicItemBgl"
+uint32_t g_circle_items[std::size(kMagicItemParts)] = {};
+constexpr float kMagicItemRise = 90.0f;             // its lower edge from -192 to -102, a panel's names end at -113
+// The item is one with the layout's sorted rendering, drawn past the pages, so its own place changes and not a page's.
+void PlaceMagicItemPart(uint8_t* base, uint32_t item, const MagicItemPart& part, bool row) {
+  if (!HeapPointer(item) || Word(base, item + 0x18) != part.name) return;
+  uint8_t* const at = base + item + 820;
+  const float y = rex::memory::load_and_swap<float>(at);
+  const float wanted = row ? part.place + kMagicItemRise : part.place;
+  const float other = row ? part.place : part.place + kMagicItemRise;
+  static int told = 0;
+  if (std::abs(y - other) > 1.0f) return;  // there already, or somewhere the layout never puts it
+  rex::memory::store_and_swap<float>(at, wanted);
+  rex::memory::store_and_swap<float>(at - 64, wanted);  // the layout's own matrix, 0x40 in front, had the same place
+  if (told++ < 16) REXLOG_INFO("Extra players: the magic item's circle, {:08X}, goes from {:.0f} to {:.0f}", part.name, y, wanted);
+}
 // The line that asks a player in: its page and the line itself both move, so it goes twice as far as a panel. Measured in
 // two runs at 1600x900: 142 laid it over player 3's panel (left edge at 555), 10 over player 2's (1048); the free place is
 // between 790 and 1175, the line is 365 wide.
@@ -3959,11 +4249,19 @@ REX_HOOK_RAW(sub_826D4788) {
             g_combo_items[hud][panel] = ctx.r3.u32;
           }
         }
+        for (size_t part = 0; part < std::size(kMagicItemParts); ++part) {
+          ctx.r3.u64 = record0;
+          ctx.r4.u64 = kMagicItemParts[part].name;
+          sub_82678120(ctx, base);
+          g_circle_items[part] = ctx.r3.u32;
+        }
         g_combo_record = record0;
         REXLOG_INFO("Extra players: the combo texts are {:08X} {:08X}, the extra players' {:08X} {:08X}",
                     g_combo_items[0][0], g_combo_items[0][1], g_combo_items[1][0], g_combo_items[1][1]);
       }
     }
+    for (size_t part = 0; part < std::size(kMagicItemParts); ++part)
+      PlaceMagicItemPart(base, g_circle_items[part], kMagicItemParts[part], PanelRow());
     UpdateJoinSigns(ctx, base);
     if (g_extras[0].present || g_extras[1].present) {
       // 28.: a panel's gold text is set once, then its latch (+1066 panel 0, player 3's; +1067 panel 1, player 4's)
@@ -4047,6 +4345,20 @@ void MovePage(uint8_t* base, uint32_t page, float dx, float dy) {
 // a player in who isn't there yet stands in his free place, above players 1 and 2's panels as long as there is no row.
 namespace {
 bool PanelRow() { return g_hud2 != 0 && (PageShown(0) || PageShown(1)); }
+}  // namespace
+
+// The magic item's time ring: f1 of f2 seconds left, r6 the place of both rings (x, y, z on the caller's stack, a fixed
+// one, its only caller sub_82654D70 writes it before every call). In the row the circle stands higher, the rings with it.
+extern "C" void __imp__sub_8269E3A0(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_8269E3A0) {
+  if (PanelRow()) {
+    uint8_t* const y = base + ctx.r6.u32 + 4;
+    rex::memory::store_and_swap<float>(y, rex::memory::load_and_swap<float>(y) + kMagicItemRise);
+  }
+  __imp__sub_8269E3A0(ctx, base);
+}
+
+namespace {
 float RowMove(bool second_hud, int panel) {
   if (!PanelRow()) return 0.0f;
   const float move = !second_hud ? -kRowOut : PageShown(panel) ? kRowIn : kRowJoinIn;

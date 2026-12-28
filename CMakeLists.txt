@@ -69,6 +69,7 @@ set(SSARECOMP_SOURCES
     src/hooks/extras.cpp
     src/hooks/extra_players_hook.cpp
     src/hooks/flip_the_script_hook.cpp
+    src/hooks/loop_sound_hook.cpp
     src/hooks/cannon_seats_hook.cpp
     src/hooks/extra_seats.cpp
     src/hooks/scene_players_hook.cpp
@@ -85,12 +86,15 @@ set(SSARECOMP_SOURCES
     src/hooks/post_effects_hook.cpp
     src/hooks/scene_size_hook.cpp
     src/hooks/seller_hook.cpp
+    src/hooks/shop_cards_hook.cpp
     src/hooks/skip_talks_hook.cpp
     src/hooks/text_bounds_hook.cpp
     src/hooks/unused_lines_hook.cpp
     src/hooks/ultrawide_hook.cpp
     src/hooks/free_camera_hook.cpp
     src/hooks/gather_hook.cpp
+    src/hooks/gem_mark_hook.cpp
+    src/hooks/photo_marks_hook.cpp
     src/hooks/where_hook.cpp
     src/hooks/anim_race_guard_hook.cpp
     src/hooks/challenge_treasure_hook.cpp

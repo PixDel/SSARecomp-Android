@@ -37,6 +37,7 @@
 #include "ui_images.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -73,6 +74,11 @@
 #if defined(__clang__)
 #pragma clang diagnostic pop
 #endif
+
+namespace skylanders::alchemy {
+// alchemy/igz_file.h, which cannot stand beside xenos_dxt.h (both have an RgbaImage).
+uint32_t TiledOffset2D(uint32_t x, uint32_t y, uint32_t pitch, uint32_t log2_bytes);
+}  // namespace skylanders::alchemy
 
 namespace ssarecomp {
 
@@ -231,11 +237,15 @@ const Paths* PathsOf(uint16_t id) {
 // The pictures of the hat bonus symbols (hats.cpp).
 constexpr const char* kBonusPictures[] = {"elementalstrength", "armor", "criticalhit", "speed"};
 
+constexpr char kQuestionMark[] = "questionmark";
+
 bool Wanted(std::string_view name) {
   if (name.starts_with("toy_") && name.ends_with("_hud")) return true;
   if (name.starts_with("ico_element_")) return true;
   // The Soul Gems' pictures, "upgrade<toy id>" (upgrades.cpp).
   if (name.size() == 10 && name.starts_with("upgrade")) return true;
+  // The pause menu's mark for something not found yet (QuestionMarkTexels).
+  if (name == kQuestionMark) return true;
   // The hats' pictures, "<hat>_lg" (hats.cpp).
   for (uint16_t hat = 1; const char* base = HatBaseName(hat); ++hat) {
     if (name == std::string(base) + "_lg") return true;
@@ -494,6 +504,11 @@ std::shared_ptr<const skylanders::FigureImage> PosePicture(const std::string& ke
 
 }  // namespace
 
+std::string PortraitTexture(uint16_t id) {
+  const char* const name = PortraitName(id);
+  return name ? std::string("toy_") + name + "_hud" : std::string();
+}
+
 skylanders::ControllerPicture ControllerPictureLayout() {
   // In the full picture's pixels (see the top).
   static const skylanders::ControllerSpot kSpots[] = {
@@ -512,6 +527,44 @@ skylanders::ControllerPicture ControllerPictureLayout() {
     picture.spots.push_back(spot);
   }
   return picture;
+}
+
+std::vector<uint8_t> QuestionMarkTexels() {
+  if (!g_loaded.load()) return {};
+  std::lock_guard lock(g_mutex);
+  const auto it = g_entries.find(kQuestionMark);
+  if (it == g_entries.end() || it->second.width != 128 || it->second.height != 128 || !it->second.tiled ||
+      it->second.kind != alchemy::Dxt::kDxt5) {
+    return {};
+  }
+  return it->second.texels;
+}
+
+std::vector<uint8_t> MirroredTexels(const std::vector<uint8_t>& texels) {
+  constexpr uint32_t kBlocks = 32, kBlockBytes = 16;
+  std::vector<uint8_t> out(kBlocks * kBlocks * kBlockBytes);
+  if (texels.size() < out.size()) return {};
+  for (uint32_t y = 0; y < kBlocks; ++y) {
+    for (uint32_t x = 0; x < kBlocks; ++x) {
+      const uint8_t* const from = texels.data() + alchemy::TiledOffset2D(x, y, kBlocks, 4);
+      std::array<uint8_t, kBlockBytes> in;
+      for (uint32_t i = 0; i < kBlockBytes; ++i) in[i] = from[i ^ 1];
+      std::array<uint8_t, kBlockBytes> turned = in;  // the end points stay
+      // Alpha: 16 indices of 3 bits from byte 2 on, four a row.
+      uint64_t alpha = 0, alpha_turned = 0;
+      for (int i = 0; i < 6; ++i) alpha |= uint64_t(in[2 + i]) << (8 * i);
+      for (int i = 0; i < 16; ++i) alpha_turned |= ((alpha >> (3 * i)) & 7) << (3 * (i ^ 3));
+      for (int i = 0; i < 6; ++i) turned[2 + i] = uint8_t(alpha_turned >> (8 * i));
+      // Colour: a byte a row from byte 12 on, 2 bits a texel.
+      for (int i = 12; i < 16; ++i) {
+        const uint8_t row = in[i];
+        turned[i] = uint8_t(((row & 0x03) << 6) | ((row & 0x0C) << 2) | ((row & 0x30) >> 2) | ((row & 0xC0) >> 6));
+      }
+      uint8_t* const to = out.data() + alchemy::TiledOffset2D(kBlocks - 1 - x, y, kBlocks, 4);
+      for (uint32_t i = 0; i < kBlockBytes; ++i) to[i] = turned[i ^ 1];
+    }
+  }
+  return out;
 }
 
 void InstallUiImages(const std::filesystem::path& archive) {

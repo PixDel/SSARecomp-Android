@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 #include <regex>
 #include <span>
 #include <vector>
@@ -37,10 +38,12 @@
 #include "hooks/free_camera_hook.h"
 #include "hooks/gather_hook.h"
 #include "hooks/seller_hook.h"
+#include "hooks/gem_mark_hook.h"
 #include "hooks/where_hook.h"
 #include "portal/save_medals.h"
 #include "portal_rex/portal_menu.h"
 #include "portal_rex/run_rules.h"
+#include "portal/save_stars.h"
 #include "portal_rex/soul_gems.h"
 
 namespace {
@@ -128,7 +131,7 @@ std::vector<std::filesystem::path> SlotFiles() {
   return out;
 }
 
-// The story levels (the Level_NNN of the game's level table but the hub and the adventure packs), for
+// The story levels (the 22 chapters, without the adventure packs), for
 // the run's first-finish rewards: the run spreads the locked Skylanders over these.
 std::vector<std::string> g_story_levels;  // set before the game runs
 // The adventure packs (game_text.cpp's level ids 300-303: Dragon's Peak, Empire of Ice, Pirate Seas,
@@ -140,10 +143,22 @@ const std::vector<std::string> kAdventurePacks = {"Level_046", "Level_003", "Lev
 // Nuzlocke run on a finished save never got a new Skylander (2026-12-23). The game's level end reports it (LevelEndedHook);
 // the save's flag stays for a level that ends some other way, and is quiet about one the hook has just reported.
 std::atomic<uint32_t> g_ended_level{0};  // its name's hash
+// Some levels note their result while there is still a way to go: Stormy Stronghold when the pylons are down, before the
+// Air Source is taken (a player's report, 2026-12-26). So it counts when the level is left. Game thread.
+std::mutex g_level_done_mutex;  // the game's thread and, at the end, the window's
+std::string g_level_done;  // ended, and still in it; "": none
 
 bool Finishable(const std::string& level) {
   return std::find(g_story_levels.begin(), g_story_levels.end(), level) != g_story_levels.end() ||
          std::find(kAdventurePacks.begin(), kAdventurePacks.end(), level) != kAdventurePacks.end();
+}
+
+// Whether the game is in the level with that name's hash right now (the lib's watcher thread; it only reads a word).
+bool StillIn(uint32_t level) {
+  auto* kernel = rex::system::kernel_state();
+  if (!kernel) return false;
+  uint8_t* base = kernel->memory()->virtual_membase();
+  return Load32(base, kGameState) == 2 && Load32(base, kCurrentLevel) == level;
 }
 
 // The Skylanders whose Soul Gem the newer save has and the older hasn't (portal/save_medals.h): a level's
@@ -159,6 +174,12 @@ std::vector<std::string> GemFinds(std::span<const uint8_t> before, std::span<con
   for (const std::string& level : finishable) {
     const uint32_t key = NameCrc32(level);
     if (g_ended_level != key && GroupItem(after, key, kCleared) > GroupItem(before, key, kCleared)) {
+      if (StillIn(key) || StillIn(NameCrc32(level + "b"))) {  // a chapter of two parts counts as the first
+        REXLOG_INFO("Level finished (the save): {}, counts when it is left", level);
+        std::lock_guard lock(g_level_done_mutex);
+        g_level_done = level;
+        continue;
+      }
       REXLOG_INFO("Level finished (the save): {}", level);
       skylanders::LevelFinished(level);
     }
@@ -239,6 +260,17 @@ std::optional<std::vector<std::string>> GemsInSave(const std::filesystem::path&,
 
 namespace ssarecomp {
 
+void CountLevelAtClosing() {
+  std::string level;
+  {
+    std::lock_guard lock(g_level_done_mutex);
+    level.swap(g_level_done);
+  }
+  if (level.empty()) return;
+  REXLOG_INFO("Level finished: {}, the game is closed in it", level);
+  skylanders::LevelFinished(level);
+}
+
 bool InLevel(uint8_t* base) {
   static const uint32_t front_end = Crc32("FrontEnd");
   return Load32(base, kGameState) == 2 && Load32(base, kCurrentLevel) != front_end;
@@ -255,15 +287,19 @@ void InstallWhere(const std::filesystem::path& game_data_root, const std::filesy
   REXLOG_INFO("Level names for the Where lines: {}", g_names.size());
   skylanders::WatchSoulGems(&SoulGemOf);
   g_user_data = user_data_root;
-  for (const auto& [hash, level] : g_names) {
-    if (level.size() != 9 || level.rfind("Level_", 0) != 0 || level == "Level_Hub") continue;
+  // The 22 chapters: the levels with a Soul Gem, without the adventure packs. gamedata.lxb names 14 more that nobody can
+  // finish (Level_004, 005, 007 and so on), and a story with those in it never ends.
+  for (const GemLevel& gem : kGemLevels) {
+    const std::string level(gem.level);
     if (std::find(kAdventurePacks.begin(), kAdventurePacks.end(), level) != kAdventurePacks.end()) continue;
-    g_story_levels.push_back(level);
+    if (std::find(g_story_levels.begin(), g_story_levels.end(), level) == g_story_levels.end()) g_story_levels.push_back(level);
   }
   std::sort(g_story_levels.begin(), g_story_levels.end());
   skylanders::run::SetStoryLevels(g_story_levels);
   // Core of Light's Soul Gem overview reads this file beside the SDK's achievements\ (CoL #214).
   skylanders::CacheSoulGems(user_data_root / "soul_gems" / "415608AB.txt", AllGems(), &GemsInSave);
+  // The stars of a run's levels come from the save (portal/save_stars.h).
+  skylanders::WatchStarSaves(&skylanders::portal::SpyroStars);
   skylanders::WatchSoulGemSaves(&SlotFiles, &GemFinds);
 }
 
@@ -273,15 +309,20 @@ void InstallWhere(const std::filesystem::path& game_data_root, const std::filesy
 // Soul Gem is a "champion upgrade medal" named UPGRADE_Lv and the Skylander's toy id in two digits.
 void SoulGemTakenHook(PPCRegister& r25) {
   uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
+  ssarecomp::GemMessageOver(base);  // the find before this one was another
   if (Load32(base, r25.u32 + 4) != skylanders::portal::kSsaSoulGemItem) return;
   const uint32_t item = Load32(base, r25.u32);
   for (int toy = 0; toy < 33; ++toy) {
     if (item != Crc32(fmt::format("UPGRADE_Lv{:02}", toy))) continue;
     g_gem_taken = toy;
+    ssarecomp::GemTaken(base, toy);  // the message that opens next
     REXLOG_INFO("Soul Gem taken: {}", skylanders::SkylanderWithId(static_cast<uint16_t>(toy)));
     return;
   }
 }
+
+// The key of the picture in the message about it (0x8276C9BC, config/default.toml).
+void SoulGemPictureHook(PPCRegister& r27) { r27.u64 = ssarecomp::GemPicture(r27.u32); }
 
 // A level was finished (0x8276DA98, config/default.toml): r30 its name's hash. The Lair of Kaos' chapter has two parts,
 // Level_010 and Level_010b: the first one's end is only the way into the second, and the second counts as Level_010, as
@@ -294,8 +335,9 @@ void LevelEndedHook(PPCRegister& r30) {
   if (level.ends_with('b')) level.pop_back();
   if (!Finishable(level)) return;
   g_ended_level = Crc32(level);
-  REXLOG_INFO("Level finished: {}", level);
-  skylanders::LevelFinished(level);
+  REXLOG_INFO("Level finished: {}, counts when it is left", level);
+  std::lock_guard lock(g_level_done_mutex);
+  g_level_done = level;
 }
 
 extern "C" void __imp__sub_8280A008(PPCContext& __restrict ctx, uint8_t* base);
@@ -321,6 +363,8 @@ REX_HOOK_RAW(sub_8280A008) {
     // The Extras page's cheats, at the same safe point of the frame (extras.cpp).
     ssarecomp::ApplyExtras(base);
   }
+  // Random Soul Gems (run_gem_random): a question mark in this level's gems (gem_mark_hook.cpp).
+  ssarecomp::GemMarkFrame(ctx, base);
   // Gather: the players to the one who pressed gather_buttons (gather_hook.cpp). Every frame, so a press outside play
   // (a level loading) is dropped there instead of running in the next level's first frame (code review 2026-12-06).
   ssarecomp::GatherFrame(ctx, base);
@@ -331,4 +375,34 @@ REX_HOOK_RAW(sub_8280A008) {
   DevKitFrame(ctx, base);
 #endif
   __imp__sub_8280A008(ctx, base);
+}
+
+// The same level once more, for what a run counts per level (dev::LevelStartedAgain).
+//
+// sub_82809E40 (r3 the level manager, 0x82CA3700) makes a level change that was asked for: only the per-frame state update
+// above calls it, once a change. The manager's +16 is the level asked for (sub_82808620 puts its hash there), +12 still the one
+// being left, so the same hash in both is the level started again (sub_826BCAD8 and sub_826BCC40 ask for the present level so).
+// BAC0AE75 is no level. A fall alone, a swap and a join ask for none: in 218 logs of the developer kit the game loaded the level
+// it was in only twice, both in long random walks. Found 2026-12-26 from the kit's level command. Only looks; it counts when the
+// old level is gone, so a fall of its last moment stays in it.
+extern "C" void __imp__sub_82809E40(PPCContext& __restrict ctx, uint8_t* base);
+
+REX_HOOK_RAW(sub_82809E40) {
+  constexpr uint32_t kNoLevel = 0xBAC0AE75;
+  const uint32_t now = Load32(base, ctx.r3.u32 + 12), next = Load32(base, ctx.r3.u32 + 16);
+  __imp__sub_82809E40(ctx, base);
+  if (next == kNoLevel) return;
+  const auto name = [](uint32_t hash) {
+    const auto it = g_names.find(hash);
+    return it != g_names.end() ? it->second : fmt::format("level {:08X}", hash);
+  };
+  REXLOG_INFO("Level start: {} asked for, the level was {}", name(next), name(now));
+  if (next == now) skylanders::dev::LevelStartedAgain("asked for once more");
+  // Started again from the pause menu after its result: that end doesn't count, the next one does.
+  std::lock_guard lock(g_level_done_mutex);
+  if (!g_level_done.empty() && next != now) {
+    REXLOG_INFO("Level finished: {} is left", g_level_done);
+    skylanders::LevelFinished(g_level_done);
+  }
+  g_level_done.clear();
 }

@@ -393,6 +393,15 @@ address = 0x8276C770
 name = "SoulGemTakenHook"
 registers = ["r25"]
 
+# 0x8276C9BC is lis r11,-32086 in the same function, right after r27 got the key of the message's picture (CRC-32 of the item's
+# name + "_Pic", or "_pip"); it goes into the dialog (sub_82688E20, +32) and nowhere else. With a random Soul Gem the gem's own power
+# would be shown beside the name of somebody else, so the key becomes the question mark's. Found statically 2026-12-26. Safe: a
+# picture's key only, and only while that message is ours.
+[[midasm_hook]]
+address = 0x8276C9BC
+name = "SoulGemPictureHook"
+registers = ["r27"]
+
 # "Gotta buy them all" (Core of Light #222). 0x8274B1DC is cmplwi cr6,r30,511 in sub_8274B040, an upgrade's
 # purchase: r30 is the Skylander's "upgrades" field (CRC-32 E6DB5005) with the new upgrade's bit, and the achievement
 # (28) comes only when it is 0x1FF or 0x2FF (the next compare, 767). The game keeps an element-collection value
@@ -457,6 +466,22 @@ registers = ["r3"]
 
 # Free camera: sub_828578E8, the main scene's per-frame build (r4 = the game camera's transform, r5 + 148
 # its field of view), is wrapped with REX_HOOK_RAW in src/hooks/free_camera_hook.cpp (no entry here).
+
+# Photo mode (F1, F4 > Camera; src/hooks/free_camera_hook.cpp, no entries here either). Its camera goes in at the same
+# wrapper of sub_828578E8. The game's time stops with the word at 0x82C7CDB4 (+148 of the engine object 0x82C7CD20, which
+# sub_82856AA8 returns): the frame's update sub_827F6850 and about 70 other functions take a step of 0 while it isn't 0.
+# Found by following the update's step back from sub_8280A008; the word is a mask, the game
+# sets and clears its own bits in it (sub_82854FB8, 0x10000 and up), the photo mode only bit 0. The HUD and the menus are
+# left out with a wrapper of sub_826828C0, the UI's
+# draw at the end of sub_827F62E8, which returns at once by itself when its object's byte +265 is 0. Both only while the
+# photo mode is open; without it the wrappers just call the game's functions.
+
+# Photo mode without the symbols over characters and things (src/hooks/photo_marks_hook.cpp, no entries here). sub_8278B6F0
+# is the update of lux::ActionButtonTrigger (vtable 0x820AE734 slot 2; its symbols at +164 and +172), sub_82789AB8 that of
+# lux::Button3DTrigger (vtable 0x820AE708 slot 2; its button at +80). Found from sub_827F9EC0, which makes these symbols, and
+# its callers. While the photo mode is open the wrappers hide the symbols with the game's own sub_82875BA8, as sub_8278B6F0
+# does in a cutscene, and show the same ones again at the first update after it. Safe: every object is only touched through
+# the game's own reference (sub_8223B830, 0 when it is gone), and a trigger whose level is gone has no update any more.
 
 # Free camera: 0x82854AEC is right after the game's pad read (bl 0x822de498, XamInputGetState; the
 # only caller), r3 = its result, the X_INPUT_STATE at r1+96. FreeCameraPadHook turns the sticks by the
@@ -1624,6 +1649,15 @@ jump_address_on_true = 0x82754E60
 address = 0x826C1B28
 name = "ExtraPlayersTalkButtons"
 registers = ["r24", "r25", "r31"]
+
+# Skip talks (CoL #321, 2026-12-26): B ends a talk with a text box when skip_talks is on. The box's update sub_826C1930
+# copies r19 to r11 at 0x826C20FC (clrlwi r11,r19,24) and closes the box without an answer when it isn't 0; r19 is 0 all
+# the way through in this version. Runs before 0x826C2100 (cmplwi cr6,r11,0; not a branch target) and sets r11 to 1 on B.
+# Found by reading the function. Safe: the close is the game's own (sound off, +12, the callback), as after the last page.
+[[midasm_hook]]
+address = 0x826C2100
+name = "SkipTalkBox"
+registers = ["r11", "r31"]
 
 # Extra players 25 (CoL #183, 2026-12-09): pickups fly to player 3. sub_82736280 picks the player a pickup (gold,
 # food) flies to: the nearest one within its radius, over sub_82821220(r30) for r30 = 0 and 1 (the control users of
