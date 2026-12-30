@@ -70,10 +70,13 @@ set(SSARECOMP_SOURCES
     src/hooks/extra_players_hook.cpp
     src/hooks/flip_the_script_hook.cpp
     src/hooks/loop_sound_hook.cpp
+    src/hooks/low_sill_hook.cpp
     src/hooks/cannon_seats_hook.cpp
     src/hooks/extra_seats.cpp
     src/hooks/scene_players_hook.cpp
     src/hooks/rides_hook.cpp
+    src/hooks/rumble_time_hook.cpp
+    src/hooks/shark_heal_hook.cpp
     src/hooks/frame_memory_hook.cpp
     src/hooks/intro_skip_hook.cpp
     src/hooks/last_accolade_hook.cpp
@@ -88,6 +91,7 @@ set(SSARECOMP_SOURCES
     src/hooks/seller_hook.cpp
     src/hooks/shop_cards_hook.cpp
     src/hooks/skip_talks_hook.cpp
+    src/hooks/sun_cells_hook.cpp
     src/hooks/text_bounds_hook.cpp
     src/hooks/unused_lines_hook.cpp
     src/hooks/ultrawide_hook.cpp

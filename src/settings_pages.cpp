@@ -112,6 +112,8 @@ SettingsPage GraphicsPage() {
        "60: nur f\xC3\xBCr starke Ger\xC3\xA4te; das Spiel l\xC3\xA4uft so oder so normal "
        "schnell.",
        {{"30", "30 (as on the console)", "30 (wie auf der Konsole)"}, {"60", "60", "60"}}});
+  // The FPS display is on the frame rate page, which Android leaves out.
+  skylanders::AddFrameRateDisplay(page);
 #else
   page.settings.push_back(PresetSetting());
   page.settings.push_back(
@@ -495,6 +497,7 @@ SettingsPage GamePage() {
   }
   language.restart = true;
   page.settings.push_back(language);
+  page.settings.push_back(skylanders::MenuLanguageSetting());  // our menus in French also without a French disc
   Setting intro{"skip_intro", "Skip logos", "Logos \xC3\xBC" "berspringen",
                 "Skips the Activision, XPEC and Toys for Bob logo videos and the legal notice at "
                 "start-up.",
@@ -510,10 +513,10 @@ SettingsPage GamePage() {
   page.settings.push_back({"skip_talks", "Skip dialogue with B",
                            "Dialoge mit B \xC3\xBC" "berspringen",
                            "B skips all dialogue and cutscenes in the levels, even those the game "
-                           "doesn't let you skip. Takes effect from the next level on.",
+                           "doesn't let you skip.",
                            "B \xC3\xBC" "berspringt jedes Gespr\xC3\xA4" "ch und jede Zwischensequenz in "
                            "den Leveln, auch die, die das Spiel sonst nicht \xC3\xBC" "berspringen "
-                           "l\xC3\xA4" "sst. Ab dem n\xC3\xA4" "chsten Level."});
+                           "l\xC3\xA4" "sst."});
   page.settings.push_back(skylanders::MovieSkipSetting());
   page.settings.push_back(skylanders::AchievementsSetting());
 #if !REX_PLATFORM_ANDROID
@@ -709,6 +712,7 @@ SettingsPage ControlsPage() {
        {"", "Off", "Aus"}}));
   // The player menu from here too (its buttons can be switched off).
   page.settings.push_back(skylanders::PlayerMenuSetting());
+  page.settings.push_back(skylanders::PhotoModeButtonsSetting());
   // hooks/gather_hook.cpp (Core of Light #183): listed only with a third player, the only time it acts.
   {
     Setting gather = ButtonSetting(
